@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SmartCCTV Counter</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ asset_v }}">
+  <script src="{{ url_for('static', filename='js/main.js') }}?v={{ asset_v }}" defer></script>
+</head>
+<body class="antialiased selection:bg-emerald-700 selection:text-white">
+  <a href="#main-content" class="skip-link">Lewati ke konten utama</a>
+
+  <header class="sticky top-0 z-30 border-b border-[#262d3b] bg-[#0e1117]">
+    <div class="mx-auto flex w-full max-w-7xl flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#6e7b8f] bg-[#1b212c] text-[#34d399]" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75">
+              <path d="M2 6V3h3M15 3h3v3M18 14v3h-3M5 17H2v-3" />
+              <circle cx="10" cy="8" r="2.25" />
+              <path d="M6.2 14.5c.6-2 2.1-3 3.8-3s3.2 1 3.8 3" />
+            </svg>
+          </span>
+          <h1 class="truncate text-base font-semibold tracking-tight text-[#f4f6fa] sm:text-lg">
+            SmartCCTV Counter
+          </h1>
+        </div>
+
+        <div
+          id="header-status-mobile"
+          class="inline-flex shrink-0 items-center gap-2 rounded px-2.5 py-1.5 text-xs font-semibold font-telemetry status-tag-offline sm:hidden"
+          aria-live="polite"
+        >
+          <span id="header-dot-mobile" class="h-2 w-2 rounded-full bg-[#9aa5b4]" aria-hidden="true"></span>
+          <span id="header-status-text-mobile">{{ initial_stats.status }}</span>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between gap-3">
+        <nav aria-label="Mode Pemantauan" class="w-full sm:w-auto">
+          <div role="tablist" aria-label="Pilihan Mode Pemantauan" class="mode-switcher grid grid-cols-2 gap-1.5 sm:inline-flex">
+            <button
+              type="button"
+              id="tab-live"
+              role="tab"
+              aria-selected="true"
+              aria-controls="panel-live"
+              tabindex="0"
+              class="mode-tab w-full sm:w-auto"
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                <rect x="1.5" y="3.5" width="9.5" height="9" rx="1.5" />
+                <path d="M11 6.5l3.5-2v7L11 9.5" />
+              </svg>
+              <span>Live CCTV</span>
+            </button>
+            <button
+              type="button"
+              id="tab-upload"
+              role="tab"
+              aria-selected="false"
+              aria-controls="panel-upload"
+              tabindex="-1"
+              class="mode-tab w-full sm:w-auto"
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                <path d="M8 10.5V2.5M5 5.5L8 2.5l3 3" />
+                <path d="M2.5 11v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2" />
+              </svg>
+              <span>Upload Gambar</span>
+            </button>
+          </div>
+        </nav>
+
+        <div
+          id="header-status-desktop"
+          class="hidden shrink-0 items-center gap-2 rounded px-3 py-2 text-xs font-semibold font-telemetry status-tag-offline sm:inline-flex"
+          aria-live="polite"
+        >
+          <span id="header-dot-desktop" class="h-2 w-2 rounded-full bg-[#9aa5b4]" aria-hidden="true"></span>
+          <span id="header-status-text-desktop">{{ initial_stats.status }}</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6 sm:py-6">
+    <div
+      id="model-error-banner"
+      role="alert"
+      class="mb-5 rounded-lg border border-[#ef4444] bg-[#450a0a] px-4 py-3 text-sm text-[#fecaca] {% if initial_stats.model_loaded %}hidden{% endif %}"
+    >
+      <strong class="font-semibold text-white">Deteksi tidak tersedia:</strong>
+      <span id="model-error-text">{{ initial_stats.model_error or '' }}</span>
+    </div>
+
+    <section
+      id="panel-live"
+      role="tabpanel"
+      aria-labelledby="tab-live"
+      class="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_356px] lg:items-start"
+    >
+      <div class="panel-console flex flex-col overflow-hidden">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#262d3b] bg-[#0e1117] px-4 py-2.5 text-xs">
+          <span id="monitor-source-badge" class="rounded border border-[#6e7b8f] bg-[#1b212c] px-2.5 py-0.5 font-semibold font-telemetry text-[#f4f6fa]">
+            {{ initial_stats.source_label }}
+          </span>
+          <span class="font-telemetry text-[#bcc5d3]" id="server-clock">
+            {{ initial_stats.server_time }}
+          </span>
+        </div>
+
+        <div id="monitor-stage" class="cctv-frame m-3 aspect-video sm:m-4">
+          <span class="reticle-corner reticle-tl" aria-hidden="true"></span>
+          <span class="reticle-corner reticle-tr" aria-hidden="true"></span>
+          <span class="reticle-corner reticle-bl" aria-hidden="true"></span>
+          <span class="reticle-corner reticle-br" aria-hidden="true"></span>
+
+          <div
+            id="crowd-alert-banner"
+            role="alert"
+            aria-live="assertive"
+            class="crowd-alert-overlay hidden"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5 text-sm font-semibold">
+                <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" class="shrink-0" aria-hidden="true">
+                  <path d="M9 2L1.5 15.5h15L9 2z" />
+                  <path d="M9 7v3.5M9 13h.01" />
+                </svg>
+                <span id="crowd-alert-text">Peringatan kerumunan: jumlah manusia melebihi batas kapasitas.</span>
+              </div>
+              <span id="crowd-alert-ratio" class="shrink-0 rounded bg-[#7f1d1d] px-2 py-0.5 text-xs font-telemetry font-semibold">
+                0 / 10
+              </span>
+            </div>
+          </div>
+
+          <img
+            id="live-stream-img"
+            width="1280"
+            height="720"
+            fetchpriority="high"
+            alt="Tampilan video langsung deteksi manusia"
+            class="hidden h-full w-full object-contain bg-[#07090d]"
+          >
+
+          <div id="browser-camera-layer" class="relative hidden h-full w-full bg-[#07090d]">
+            <video
+              id="browser-video"
+              width="1280"
+              height="720"
+              autoplay
+              playsinline
+              muted
+              class="h-full w-full object-contain"
+            ></video>
+            <canvas
+              id="browser-overlay-canvas"
+              width="1280"
+              height="720"
+              class="pointer-events-none absolute inset-0 h-full w-full object-contain"
+              aria-hidden="true"
+            ></canvas>
+          </div>
+
+          <div
+            id="camera-offline-state"
+            class="flex h-full w-full flex-col items-center justify-center gap-2.5 px-6 text-center"
+          >
+            <div class="flex h-12 w-12 items-center justify-center rounded-md border border-[#6e7b8f] bg-[#13171f] text-[#9aa5b4]" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                <rect x="2" y="5" width="14" height="14" rx="2" />
+                <path d="M16 10l6-3.5v11L16 14" />
+                <path d="M3 3l18 18" />
+              </svg>
+            </div>
+            <h2 class="text-base font-semibold text-[#f4f6fa]">Kamera Belum Aktif</h2>
+            <p class="text-sm text-[#bcc5d3]">Tekan Mulai Kamera untuk memulai pemantauan.</p>
+          </div>
+
+          <div
+            id="camera-loading-state"
+            role="status"
+            aria-live="polite"
+            class="hidden h-full w-full flex-col items-center justify-center gap-3 px-6 text-center"
+          >
+            <div class="loading-spinner" aria-hidden="true"></div>
+            <p class="text-sm font-medium text-[#f4f6fa]">Menghubungkan kamera...</p>
+          </div>
+
+          <div
+            id="camera-error-state"
+            role="alert"
+            class="hidden h-full w-full flex-col items-center justify-center gap-3 bg-[#1a0a0c] px-6 text-center"
+          >
+            <div class="flex h-12 w-12 items-center justify-center rounded-md border border-[#ef4444] bg-[#450a0a] text-[#fca5a5]" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.8">
+                <circle cx="11" cy="11" r="9" />
+                <path d="M11 7v5M11 15h.01" />
+              </svg>
+            </div>
+            <h2 class="text-base font-semibold text-white">Gagal Membuka Kamera</h2>
+            <p id="camera-error-message" class="max-w-md text-sm text-[#fecaca]"></p>
+            <div class="mt-1 flex flex-wrap items-center justify-center gap-2.5">
+              <button type="button" id="retry-camera-btn" class="btn-base btn-secondary">
+                Coba Lagi
+              </button>
+              <button type="button" id="fallback-browser-rear-btn" class="btn-base btn-primary hidden">
+                Coba Kamera Belakang Browser
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-3 border-t border-[#262d3b] bg-[#0e1117] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div class="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
+            <button
+              type="button"
+              id="start-camera-btn"
+              class="btn-base btn-primary w-full sm:w-auto"
+              {% if not initial_stats.model_loaded %}disabled{% endif %}
+            >
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <path d="M4 2.5l10 5.5-10 5.5V2.5z" />
+              </svg>
+              <span>Mulai Kamera</span>
+            </button>
+            <button
+              type="button"
+              id="stop-camera-btn"
+              class="btn-base btn-danger w-full sm:w-auto"
+              disabled
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <rect x="3" y="3" width="10" height="10" rx="1" />
+              </svg>
+              <span>Hentikan Kamera</span>
+            </button>
+            <button
+              type="button"
+              id="flip-camera-btn"
+              class="btn-base btn-secondary w-full sm:w-auto"
+              {% if not initial_stats.model_loaded %}disabled{% endif %}
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                <path d="M13 5.5A5.5 5.5 0 0 0 3.7 4M3 10.5A5.5 5.5 0 0 0 12.3 12" />
+                <path d="M3.5 1.8v2.5H6M12.5 14.2v-2.5H10" />
+              </svg>
+              <span id="flip-camera-label">Putar ke Kamera Belakang</span>
+            </button>
+          </div>
+
+          <p id="live-action-feedback" class="text-xs text-[#bcc5d3]" aria-live="polite"></p>
+        </div>
+      </div>
+
+      <aside class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-1" aria-label="Statistik dan Pengaturan">
+        <div class="panel-console p-4 sm:p-5">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold text-[#f4f6fa]">Statistik Live</h2>
+            <span id="stats-status-pill" class="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold font-telemetry status-tag-offline">
+              <span id="stats-status-dot" class="h-2 w-2 rounded-full bg-[#9aa5b4]" aria-hidden="true"></span>
+              <span id="stats-status-label">{{ initial_stats.status }}</span>
+            </span>
+          </div>
+
+          <div class="instrument-well mt-4 p-4">
+            <div class="flex items-baseline justify-between gap-2">
+              <span class="text-xs font-medium text-[#bcc5d3]">Jumlah Saat Ini</span>
+              <span id="capacity-status-text" class="text-xs font-semibold text-[#9aa5b4]">Siaga</span>
+            </div>
+            <div class="mt-2 flex items-baseline gap-2.5">
+              <span id="stat-current-count" class="monitor-count-display font-bold font-telemetry text-[#f4f6fa]">0</span>
+              <span class="text-sm text-[#9aa5b4] font-telemetry">/ <span id="stat-capacity-display">{{ initial_stats.capacity_limit }}</span></span>
+            </div>
+            <div
+              class="mt-3 h-2.5 w-full overflow-hidden rounded bg-[#1b212c]"
+              role="progressbar"
+              aria-label="Rasio kapasitas orang"
+              aria-valuemin="0"
+              aria-valuemax="{{ initial_stats.capacity_limit }}"
+              aria-valuenow="0"
+              id="capacity-progressbar"
+            >
+              <div id="capacity-bar-fill" class="h-full w-0 bg-[#10b981] transition-[width] duration-200"></div>
+            </div>
+          </div>
+
+          <dl class="mt-4 grid grid-cols-2 gap-3 text-sm">
+            <div class="instrument-well p-3">
+              <dt class="text-xs text-[#9aa5b4]">Maksimum</dt>
+              <div class="mt-1.5 flex items-center justify-between gap-2">
+                <dd id="stat-peak-count" class="text-2xl font-semibold font-telemetry text-[#f4f6fa]">0</dd>
+                <button type="button" id="reset-peak-btn" class="btn-base btn-secondary px-2.5 text-xs">
+                  Reset
+                </button>
+              </div>
+            </div>
+            <div class="instrument-well p-3">
+              <dt class="text-xs text-[#9aa5b4]">FPS</dt>
+              <dd class="mt-1.5 text-2xl font-semibold font-telemetry text-[#f4f6fa]">
+                <span id="stat-fps">0.0</span>
+              </dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="panel-console p-4 sm:p-5">
+          <h2 class="text-sm font-semibold text-[#f4f6fa]">Pengaturan</h2>
+
+          <div class="mt-4 space-y-4">
+            <div>
+              <label for="camera-preset-select" class="mb-1.5 block text-xs font-medium text-[#bcc5d3]">
+                Arah / Sumber Kamera
+              </label>
+              <select id="camera-preset-select" class="control-input text-sm">
+                <option value="server:0">Kamera Depan (Webcam 0)</option>
+                <option value="server:1">Kamera Belakang (Kamera 1)</option>
+                <option value="browser:environment">Kamera Belakang (Browser)</option>
+                <option value="browser:user">Kamera Depan (Browser)</option>
+                <option value="custom">URL RTSP / File MP4</option>
+              </select>
+            </div>
+
+            <div id="custom-source-group" hidden class="hidden">
+              <label for="camera-source-input" class="mb-1.5 block text-xs font-medium text-[#bcc5d3]">
+                Alamat RTSP / Path MP4
+              </label>
+              <input
+                type="text"
+                id="camera-source-input"
+                value=""
+                placeholder="rtsp://... atau video.mp4"
+                class="control-input font-telemetry text-sm"
+              >
+            </div>
+
+            <div>
+              <label for="capacity-limit-input" class="mb-1.5 block text-xs font-medium text-[#bcc5d3]">
+                Batas Kapasitas Orang
+              </label>
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  id="capacity-dec-btn"
+                  class="btn-base btn-secondary px-3 font-telemetry text-base"
+                  aria-label="Kurangi batas kapasitas"
+                >
+                  -
+                </button>
+                <input
+                  type="number"
+                  id="capacity-limit-input"
+                  min="1"
+                  max="1000"
+                  step="1"
+                  value="{{ initial_stats.capacity_limit }}"
+                  class="control-input text-center font-telemetry"
+                >
+                <button
+                  type="button"
+                  id="capacity-inc-btn"
+                  class="btn-base btn-secondary px-3 font-telemetry text-base"
+                  aria-label="Tambah batas kapasitas"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 border-t border-[#262d3b] pt-3">
+              <span class="text-xs font-medium text-[#bcc5d3]">Confidence Threshold</span>
+              <span class="rounded border border-[#6e7b8f] bg-[#1b212c] px-2.5 py-1 text-xs font-semibold font-telemetry text-[#34d399]">
+                0.75
+              </span>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <section
+      id="panel-upload"
+      role="tabpanel"
+      aria-labelledby="tab-upload"
+      hidden
+      class="hidden space-y-5"
+    >
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h2 class="text-lg font-semibold text-[#f4f6fa]">Upload Gambar</h2>
+        <button type="button" id="back-to-live-btn" class="btn-base btn-secondary w-full sm:w-auto">
+          Kembali ke Live CCTV
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 gap-5 lg:grid-cols-[360px_minmax(0,1fr)] lg:items-start">
+        <div class="panel-console p-4 sm:p-5">
+          <form id="upload-form" class="space-y-4" novalidate>
+            <div>
+              <label for="image-file-input" class="mb-1.5 block text-xs font-medium text-[#bcc5d3]">
+                File Gambar
+              </label>
+              <div id="upload-dropzone" class="dropzone-area p-5 text-center">
+                <input
+                  type="file"
+                  id="image-file-input"
+                  name="image"
+                  accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+                  class="sr-only"
+                >
+
+                <div id="upload-thumb-wrapper" class="mb-3 hidden overflow-hidden rounded border border-[#262d3b] bg-[#07090d]">
+                  <img
+                    id="upload-thumb-img"
+                    width="320"
+                    height="180"
+                    alt="Pratinjau gambar yang dipilih"
+                    class="mx-auto max-h-40 w-full object-contain"
+                  >
+                </div>
+
+                <div id="upload-icon-box" class="mx-auto flex h-11 w-11 items-center justify-center rounded-md border border-[#6e7b8f] bg-[#13171f] text-[#34d399]" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6">
+                    <path d="M10 13V3.5M6.5 7L10 3.5 13.5 7" />
+                    <path d="M3 13.5v2A1.5 1.5 0 0 0 4.5 17h11a1.5 1.5 0 0 0 1.5-1.5v-2" />
+                  </svg>
+                </div>
+
+                <p class="mt-3 text-sm font-medium text-[#f4f6fa]">Jatuhkan gambar di sini</p>
+                <p class="mt-1 text-xs text-[#9aa5b4]">JPG, JPEG, PNG</p>
+
+                <div class="mt-3.5">
+                  <button type="button" id="browse-file-btn" class="btn-base btn-secondary text-sm">
+                    Pilih Gambar
+                  </button>
+                </div>
+                <p id="selected-file-label" class="mt-3 truncate text-xs font-telemetry text-[#bcc5d3]" aria-live="polite">
+                  Belum ada file dipilih.
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <div class="mb-1 flex items-center justify-between gap-2">
+                <label for="upload-confidence-slider" class="text-xs font-medium text-[#bcc5d3]">
+                  Confidence Threshold
+                </label>
+                <span id="upload-confidence-value" class="rounded border border-[#6e7b8f] bg-[#1b212c] px-2 py-0.5 text-xs font-semibold font-telemetry text-[#34d399]">
+                  {{ "%.2f"|format(initial_stats.confidence) }}
+                </span>
+              </div>
+              <input
+                type="range"
+                id="upload-confidence-slider"
+                min="0.10"
+                max="0.90"
+                step="0.05"
+                value="{{ '%.2f'|format(initial_stats.confidence) }}"
+                class="conf-range"
+              >
+              <div class="flex justify-between text-xs font-telemetry text-[#9aa5b4]">
+                <span>0.10</span>
+                <span>0.90</span>
+              </div>
+            </div>
+
+            <div
+              id="upload-error-box"
+              role="alert"
+              class="hidden rounded-md border border-[#ef4444] bg-[#450a0a] px-3.5 py-2.5 text-xs text-[#fecaca]"
+            ></div>
+
+            <button
+              type="submit"
+              id="detect-image-btn"
+              class="btn-base btn-primary w-full"
+              disabled
+            >
+              Deteksi Manusia
+            </button>
+          </form>
+        </div>
+
+        <div class="panel-console flex flex-col overflow-hidden">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#262d3b] bg-[#0e1117] px-4 py-3">
+            <h3 class="text-sm font-semibold text-[#f4f6fa]">Hasil Deteksi</h3>
+            <span id="upload-meta-badge" class="text-xs font-telemetry text-[#9aa5b4]"></span>
+          </div>
+
+          <div class="p-4 sm:p-5">
+            <div id="upload-empty-state" class="cctv-frame flex min-h-[320px] flex-col items-center justify-center gap-2 px-6 py-10 text-center sm:min-h-[380px]">
+              <span class="reticle-corner reticle-tl" aria-hidden="true"></span>
+              <span class="reticle-corner reticle-tr" aria-hidden="true"></span>
+              <span class="reticle-corner reticle-bl" aria-hidden="true"></span>
+              <span class="reticle-corner reticle-br" aria-hidden="true"></span>
+              <p class="text-sm font-semibold text-[#f4f6fa]">Belum ada hasil</p>
+              <p class="text-xs text-[#bcc5d3]">Pilih gambar lalu tekan Deteksi Manusia.</p>
+            </div>
+
+            <div
+              id="upload-loading-state"
+              role="status"
+              aria-live="polite"
+              class="cctv-frame hidden min-h-[320px] flex-col items-center justify-center gap-3 px-6 py-10 text-center sm:min-h-[380px]"
+            >
+              <div class="loading-spinner" aria-hidden="true"></div>
+              <p class="text-sm font-semibold text-[#f4f6fa]">Memproses gambar...</p>
+            </div>
+
+            <div id="upload-result-state" class="hidden space-y-4">
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div class="instrument-well p-3.5">
+                  <p class="text-xs text-[#9aa5b4]">Total Manusia</p>
+                  <p id="result-total-count" class="mt-1 text-2xl font-bold font-telemetry text-[#34d399]">0</p>
+                </div>
+                <div class="instrument-well p-3.5">
+                  <p class="text-xs text-[#9aa5b4]">Rata-rata Confidence</p>
+                  <p id="result-avg-conf" class="mt-1 text-2xl font-bold font-telemetry text-[#f4f6fa]">0.0%</p>
+                </div>
+                <div class="instrument-well p-3.5">
+                  <p class="text-xs text-[#9aa5b4]">Waktu Proses</p>
+                  <p id="result-inference-ms" class="mt-1 text-2xl font-bold font-telemetry text-[#f4f6fa]">0 ms</p>
+                </div>
+              </div>
+
+              <div class="cctv-frame p-2">
+                <span class="reticle-corner reticle-tl" aria-hidden="true"></span>
+                <span class="reticle-corner reticle-tr" aria-hidden="true"></span>
+                <span class="reticle-corner reticle-bl" aria-hidden="true"></span>
+                <span class="reticle-corner reticle-br" aria-hidden="true"></span>
+                <img
+                  id="result-image-preview"
+                  width="1280"
+                  height="720"
+                  alt="Gambar hasil deteksi manusia"
+                  class="mx-auto max-h-[520px] w-full object-contain bg-[#07090d]"
+                >
+              </div>
+
+              <div class="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <a
+                  id="download-result-link"
+                  href="#"
+                  download
+                  class="btn-base btn-primary w-full sm:w-auto"
+                >
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                    <path d="M8 2.5v8M5 7.5l3 3 3-3" />
+                    <path d="M2.5 12v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V12" />
+                  </svg>
+                  <span>Unduh Hasil</span>
+                </a>
+                <button type="button" id="reset-upload-btn" class="btn-base btn-secondary w-full sm:w-auto">
+                  Gambar Baru
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="mt-auto border-t border-[#262d3b] bg-[#0e1117]">
+    <div class="mx-auto flex w-full max-w-7xl items-center justify-between px-4 py-3 text-xs text-[#9aa5b4] sm:px-6">
+      <span>SmartCCTV Counter</span>
+    </div>
+  </footer>
+</body>
+</html>
