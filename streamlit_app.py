@@ -39,7 +39,7 @@ class LiveTelemetry:
     peak_count: int = 0
     fps: float = 0.0
     capacity_limit: int = DEFAULT_CAPACITY_LIMIT
-    source_label: str = "Kamera Belakang"
+    source_label: str = "Kamera"
     last_frame_time: float = 0.0
     last_tick: float = 0.0
 
@@ -316,13 +316,13 @@ if active_mode == "Live CCTV":
             st.subheader("Pengaturan")
             camera_direction = st.segmented_control(
                 "Arah kamera",
-                options=["Kamera Belakang", "Kamera Depan"],
-                default="Kamera Belakang",
+                options=["Otomatis", "Kamera Belakang", "Kamera Depan"],
+                default="Otomatis",
                 key="camera_direction",
                 width="stretch",
             )
             if camera_direction is None:
-                camera_direction = "Kamera Belakang"
+                camera_direction = "Otomatis"
 
             capacity_limit = st.number_input(
                 "Batas kapasitas orang",
@@ -344,12 +344,26 @@ if active_mode == "Live CCTV":
 
     with col_monitor:
         with st.container(border=True):
-            facing_mode = "environment" if camera_direction == "Kamera Belakang" else "user"
+            if camera_direction == "Kamera Belakang":
+                stream_key = "smart-cctv-rear"
+                video_constraints: bool | dict = {"facingMode": "environment"}
+            elif camera_direction == "Kamera Depan":
+                stream_key = "smart-cctv-front"
+                video_constraints = {"facingMode": "user"}
+            else:
+                stream_key = "smart-cctv-auto"
+                video_constraints = True
 
             def video_frame_callback(frame: av.VideoFrame) -> av.VideoFrame:
                 img_bgr = frame.to_ndarray(format="bgr24")
                 if model is None:
                     return frame
+
+                # Cap frame width to 720px so CPU inference stays responsive on Streamlit Cloud.
+                h, w = img_bgr.shape[:2]
+                if w > 720:
+                    scale = 720.0 / w
+                    img_bgr = cv2.resize(img_bgr, (720, max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
 
                 boxes, confs = detect_persons(img_bgr, model, person_ids, model_lock, LIVE_CONFIDENCE)
                 count = len(boxes)
@@ -368,16 +382,18 @@ if active_mode == "Live CCTV":
                 return av.VideoFrame.from_ndarray(annotated, format="bgr24")
 
             webrtc_streamer(
-                key=f"smart-cctv-{facing_mode}",
+                key=stream_key,
                 mode=WebRtcMode.SENDRECV,
                 rtc_configuration=RTC_CONFIG,
                 media_stream_constraints={
-                    "video": {
-                        "facingMode": {"ideal": facing_mode},
-                        "width": {"ideal": 1280},
-                        "height": {"ideal": 720},
-                    },
+                    "video": video_constraints,
                     "audio": False,
+                },
+                video_html_attrs={
+                    "autoPlay": True,
+                    "controls": False,
+                    "muted": True,
+                    "playsInline": True,
                 },
                 video_frame_callback=video_frame_callback,
                 async_processing=True,
