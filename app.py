@@ -27,8 +27,7 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png"}
 MAX_STORED_UPLOADS = 40
-LIVE_CONFIDENCE = 0.75
-DEFAULT_UPLOAD_CONFIDENCE = 0.75
+DEFAULT_CONFIDENCE = 0.75
 DEFAULT_CAPACITY_LIMIT = 10
 
 app = Flask(__name__)
@@ -95,7 +94,7 @@ def load_yolo_model():
         model_error = f"Gagal memuat model '{MODEL_PATH.name}': {exc}"
 
 
-def clamp_confidence(value, fallback=DEFAULT_UPLOAD_CONFIDENCE):
+def clamp_confidence(value, fallback=DEFAULT_CONFIDENCE):
     try:
         parsed = float(value)
     except (TypeError, ValueError):
@@ -249,7 +248,7 @@ class CameraManager:
         self._last_browser_tick = 0.0
         self._source = "0"
         self._source_label = "Kamera Depan"
-        self._confidence = LIVE_CONFIDENCE
+        self._confidence = DEFAULT_CONFIDENCE
         self._capacity_limit = DEFAULT_CAPACITY_LIMIT
         self._current_count = 0
         self._peak_count = 0
@@ -361,7 +360,8 @@ class CameraManager:
             self._source = str(raw_source or "0").strip() or "0"
             self._source_label = label
             self._browser_mode = False
-            self._confidence = LIVE_CONFIDENCE
+            if confidence is not None:
+                self._confidence = clamp_confidence(confidence, self._confidence)
             if capacity_limit is not None:
                 self._capacity_limit = clamp_capacity(capacity_limit, self._capacity_limit)
             self._capture = cap
@@ -403,7 +403,8 @@ class CameraManager:
             self._running = True
             self._source = f"browser:{facing}"
             self._source_label = "Kamera Belakang" if facing == "environment" else "Kamera Depan"
-            self._confidence = LIVE_CONFIDENCE
+            if confidence is not None:
+                self._confidence = clamp_confidence(confidence, self._confidence)
             if capacity_limit is not None:
                 self._capacity_limit = clamp_capacity(capacity_limit, self._capacity_limit)
             self._current_count = int(count)
@@ -515,7 +516,8 @@ class CameraManager:
 
     def update_config(self, confidence=None, capacity_limit=None):
         with self._lock:
-            self._confidence = LIVE_CONFIDENCE
+            if confidence is not None:
+                self._confidence = clamp_confidence(confidence, self._confidence)
             if capacity_limit is not None:
                 self._capacity_limit = clamp_capacity(capacity_limit, self._capacity_limit)
 
@@ -664,7 +666,10 @@ def api_detect_frame():
     if frame is None:
         return jsonify({"ok": False, "error": "Frame tidak dapat didekode."}), 400
 
-    conf = LIVE_CONFIDENCE
+    conf = clamp_confidence(
+        request.form.get("confidence"),
+        fallback=camera_manager.get_confidence(),
+    )
     capacity_limit = request.form.get("capacity_limit")
     facing = request.form.get("facing", "environment")
     if facing not in ("environment", "user"):
@@ -748,8 +753,9 @@ def api_detect_image():
 
     conf = clamp_confidence(
         request.form.get("confidence"),
-        fallback=DEFAULT_UPLOAD_CONFIDENCE,
+        fallback=camera_manager.get_confidence(),
     )
+    camera_manager.update_config(confidence=conf)
 
     start_time = time.perf_counter()
     try:

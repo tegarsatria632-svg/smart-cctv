@@ -13,8 +13,7 @@ from streamlit_ui import DASHBOARD_CSS, DASHBOARD_HTML, DASHBOARD_JS
 
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_PATH = BASE_DIR / "best.pt"
-LIVE_CONFIDENCE = 0.75
-DEFAULT_UPLOAD_CONFIDENCE = 0.75
+DEFAULT_CONFIDENCE = 0.75
 COMPONENT_KEY = "smart_cctv_ui"
 
 st.set_page_config(
@@ -58,7 +57,7 @@ def load_model_bundle() -> tuple[YOLO | None, list[int], threading.Lock, str | N
         return None, [0], lock, f"Gagal memuat model deteksi: {exc}"
 
 
-def clamp_confidence(value, fallback: float = DEFAULT_UPLOAD_CONFIDENCE) -> float:
+def clamp_confidence(value, fallback: float = DEFAULT_CONFIDENCE) -> float:
     try:
         parsed = float(value)
     except (TypeError, ValueError):
@@ -208,7 +207,8 @@ def handle_frame_req() -> None:
         }
         return
 
-    boxes, confs = detect_persons(frame_bgr, model, person_ids, model_lock, LIVE_CONFIDENCE)
+    conf = clamp_confidence(req.get("confidence"), DEFAULT_CONFIDENCE)
+    boxes, confs = detect_persons(frame_bgr, model, person_ids, model_lock, conf)
     count = len(boxes)
 
     now = time.perf_counter()
@@ -271,7 +271,7 @@ def handle_upload_req() -> None:
         }
         return
 
-    conf = clamp_confidence(req.get("confidence"), DEFAULT_UPLOAD_CONFIDENCE)
+    conf = clamp_confidence(req.get("confidence"), DEFAULT_CONFIDENCE)
     t0 = time.perf_counter()
     boxes, confs = detect_persons(image_bgr, model, person_ids, model_lock, conf)
     elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)

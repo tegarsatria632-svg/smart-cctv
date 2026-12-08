@@ -2,7 +2,6 @@
   const ALLOWED_EXTS = [".jpg", ".jpeg", ".png"];
   const MAX_FILE_BYTES = 16 * 1024 * 1024;
   const POLL_INTERVAL_MS = 500;
-  const LIVE_CONFIDENCE = 0.75;
 
   const PRESET_LABELS = {
     "server:0": "Kamera Depan",
@@ -17,7 +16,7 @@
     activeMode: "offline",
     isConnecting: false,
     modelLoaded: true,
-    uploadConfidence: 0.75,
+    confidence: 0.75,
     capacityLimit: 10,
     selectedFile: null,
     selectedThumbUrl: null,
@@ -93,6 +92,8 @@
     capacityDecBtn: document.getElementById("capacity-dec-btn"),
     capacityIncBtn: document.getElementById("capacity-inc-btn"),
     capacityLimitInput: document.getElementById("capacity-limit-input"),
+    liveConfidenceSlider: document.getElementById("live-confidence-slider"),
+    liveConfidenceValue: document.getElementById("live-confidence-value"),
 
     uploadForm: document.getElementById("upload-form"),
     uploadDropzone: document.getElementById("upload-dropzone"),
@@ -228,9 +229,11 @@
     labelEl.textContent = isLive ? "LIVE" : "OFFLINE";
   }
 
-  function syncUploadConfidenceUI(val) {
+  function syncConfidenceUI(val) {
     const formatted = Number(val).toFixed(2);
-    state.uploadConfidence = parseFloat(formatted);
+    state.confidence = parseFloat(formatted);
+    if (els.liveConfidenceSlider) els.liveConfidenceSlider.value = formatted;
+    if (els.liveConfidenceValue) els.liveConfidenceValue.textContent = formatted;
     if (els.uploadConfidenceSlider) els.uploadConfidenceSlider.value = formatted;
     if (els.uploadConfidenceValue) els.uploadConfidenceValue.textContent = formatted;
   }
@@ -451,7 +454,7 @@
         if (blob) {
           const formData = new FormData();
           formData.append("frame", blob, "frame.jpg");
-          formData.append("confidence", LIVE_CONFIDENCE.toFixed(2));
+          formData.append("confidence", state.confidence.toFixed(2));
           formData.append("capacity_limit", String(state.capacityLimit));
           formData.append("facing", state.browserFacing);
 
@@ -543,7 +546,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           source,
-          confidence: LIVE_CONFIDENCE,
+          confidence: state.confidence,
           capacity_limit: state.capacityLimit,
         }),
       });
@@ -769,7 +772,7 @@
 
     const formData = new FormData();
     formData.append("image", state.selectedFile);
-    formData.append("confidence", state.uploadConfidence.toFixed(2));
+    formData.append("confidence", state.confidence.toFixed(2));
 
     try {
       const response = await fetch("/api/detect-image", {
@@ -820,7 +823,7 @@
     els.resultImagePreview.removeAttribute("src");
     els.uploadMetaBadge.textContent = "";
     showUploadError("");
-    syncUploadConfidenceUI(state.uploadConfidence);
+    syncConfidenceUI(state.confidence);
     setUploadResultView("empty");
     updateDetectButtonState();
     els.browseFileBtn.focus();
@@ -848,9 +851,12 @@
       }
     });
 
-    bind(els.uploadConfidenceSlider, "input", (event) => {
-      syncUploadConfidenceUI(parseFloat(event.target.value));
-    });
+    const onConfidenceInput = (event) => {
+      syncConfidenceUI(parseFloat(event.target.value));
+      scheduleConfigSync({ confidence: state.confidence });
+    };
+    bind(els.liveConfidenceSlider, "input", onConfidenceInput);
+    bind(els.uploadConfidenceSlider, "input", onConfidenceInput);
 
     bind(els.capacityDecBtn, "click", () => setCapacityLimit(state.capacityLimit - 1, true));
     bind(els.capacityIncBtn, "click", () => setCapacityLimit(state.capacityLimit + 1, true));
@@ -910,7 +916,7 @@
     setupControls();
     activateTab("live");
     updatePresetUI();
-    syncUploadConfidenceUI(parseFloat(els.uploadConfidenceSlider?.value) || 0.75);
+    syncConfidenceUI(parseFloat(els.liveConfidenceSlider?.value) || 0.75);
     setCapacityLimit(els.capacityLimitInput?.value || 10, false);
     pollStats();
     setInterval(pollStats, POLL_INTERVAL_MS);

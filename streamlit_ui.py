@@ -1175,9 +1175,16 @@ DASHBOARD_HTML = """
               </div>
             </div>
 
-            <div class="fixed-conf-row">
-              <span class="label-sm">Confidence Threshold</span>
-              <span class="conf-pill font-telemetry">0.75</span>
+            <div>
+              <div class="section-head-row">
+                <label for="live-confidence-slider" class="label-sm">Confidence Threshold</label>
+                <span id="live-confidence-value" class="conf-pill font-telemetry">0.75</span>
+              </div>
+              <input type="range" id="live-confidence-slider" min="0.10" max="0.90" step="0.05" value="0.75" class="conf-range">
+              <div class="range-bounds font-telemetry">
+                <span>0.10</span>
+                <span>0.90</span>
+              </div>
             </div>
           </div>
         </div>
@@ -1322,7 +1329,7 @@ export default function (component) {
       modelLoaded: true,
       facing: "auto",
       capacityLimit: 10,
-      uploadConfidence: 0.75,
+      confidence: 0.75,
       selectedFile: null,
       selectedThumbUrl: null,
       isUploading: false,
@@ -1500,6 +1507,7 @@ function sendNextFrame(ctx, q) {
     id: reqId,
     data_url: dataUrl,
     facing: ctx.facing,
+    confidence: ctx.confidence,
     width: targetW,
     height: targetH,
   });
@@ -1826,10 +1834,18 @@ function setupOnce(parentElement, ctx, q) {
     if (files && files.length > 0) selectFile(files[0]);
   });
 
-  q("#upload-confidence-slider").oninput = (e) => {
-    ctx.uploadConfidence = parseFloat(e.target.value);
-    q("#upload-confidence-value").textContent = ctx.uploadConfidence.toFixed(2);
+  const syncConfidence = (val) => {
+    const num = Math.max(0.1, Math.min(0.9, parseFloat(val) || 0.75));
+    const formatted = num.toFixed(2);
+    ctx.confidence = parseFloat(formatted);
+    q("#live-confidence-slider").value = formatted;
+    q("#live-confidence-value").textContent = formatted;
+    q("#upload-confidence-slider").value = formatted;
+    q("#upload-confidence-value").textContent = formatted;
   };
+
+  q("#live-confidence-slider").oninput = (e) => syncConfidence(e.target.value);
+  q("#upload-confidence-slider").oninput = (e) => syncConfidence(e.target.value);
 
   q("#upload-form").onsubmit = async (e) => {
     e.preventDefault();
@@ -1848,7 +1864,7 @@ function setupOnce(parentElement, ctx, q) {
         id: reqId,
         data_url: dataUrl,
         filename: ctx.selectedFile.name,
-        confidence: ctx.uploadConfidence,
+        confidence: ctx.confidence,
       });
     } catch (err) {
       ctx.isUploading = false;
@@ -1866,8 +1882,7 @@ function setupOnce(parentElement, ctx, q) {
     q("#selected-file-label").textContent = "Belum ada file dipilih.";
     q("#result-image-preview").removeAttribute("src");
     q("#upload-meta-badge").textContent = "";
-    q("#upload-confidence-slider").value = ctx.uploadConfidence.toFixed(2);
-    q("#upload-confidence-value").textContent = ctx.uploadConfidence.toFixed(2);
+    syncConfidence(ctx.confidence);
     showUploadError("");
     setUploadView("empty");
     updateDetectBtn();
@@ -1875,6 +1890,7 @@ function setupOnce(parentElement, ctx, q) {
   };
 
   updateFacingLabels(ctx, q);
+  syncConfidence(0.75);
   activateTab(q, "live");
 }
 
