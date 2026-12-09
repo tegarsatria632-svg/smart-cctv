@@ -429,6 +429,30 @@
                 </span>
               </button>
             </div>
+
+            <div class="flex items-center justify-between gap-3 border-t border-[#262d3b] pt-3.5">
+              <div>
+                <span id="flip-front-label" class="block text-xs font-medium text-[#bcc5d3]">
+                  Anti-Mirror Kamera Depan
+                </span>
+                <span class="text-[11px] text-[#9aa5b4]">Balik horizontal kamera depan</span>
+              </div>
+              <button
+                type="button"
+                id="flip-front-switch"
+                role="switch"
+                aria-checked="{{ 'true' if initial_stats.flip_front_camera else 'false' }}"
+                aria-labelledby="flip-front-label"
+                class="toggle-switch"
+              >
+                <span class="toggle-track" aria-hidden="true">
+                  <span class="toggle-thumb"></span>
+                </span>
+                <span id="flip-front-state-text" class="font-telemetry">
+                  {{ 'ON' if initial_stats.flip_front_camera else 'OFF' }}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       </aside>

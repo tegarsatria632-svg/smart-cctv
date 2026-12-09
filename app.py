@@ -303,6 +303,8 @@ class CameraManager:
         self._last_browser_tick = 0.0
         self._source = "0"
         self._source_label = "Kamera Depan"
+        self._is_front_camera = True
+        self._flip_front = True
         self._confidence = DEFAULT_CONFIDENCE
         self._capacity_limit = DEFAULT_CAPACITY_LIMIT
         self._current_count = 0
@@ -414,6 +416,7 @@ class CameraManager:
         with self._lock:
             self._source = str(raw_source or "0").strip() or "0"
             self._source_label = label
+            self._is_front_camera = source_kind == "webcam" and parsed_source == 0
             self._browser_mode = False
             if confidence is not None:
                 self._confidence = clamp_confidence(confidence, self._confidence)
@@ -480,6 +483,10 @@ class CameraManager:
             cap_limit = self._capacity_limit
             label = self._source_label
             prev_fps = self._fps
+            should_flip = self._is_front_camera and self._flip_front
+
+        if should_flip:
+            frame = cv2.flip(frame, 1)
 
         boxes, confs, raw_track_ids = run_person_tracking(frame, conf)
         count = len(boxes)
@@ -592,12 +599,14 @@ class CameraManager:
         reset_yolo_tracker()
         face_capture_manager.reset_session_tracks()
 
-    def update_config(self, confidence=None, capacity_limit=None):
+    def update_config(self, confidence=None, capacity_limit=None, flip_front=None):
         with self._lock:
             if confidence is not None:
                 self._confidence = clamp_confidence(confidence, self._confidence)
             if capacity_limit is not None:
                 self._capacity_limit = clamp_capacity(capacity_limit, self._capacity_limit)
+            if flip_front is not None:
+                self._flip_front = bool(flip_front)
 
     def reset_peak(self):
         with self._lock:
@@ -632,6 +641,7 @@ class CameraManager:
                 "capacity_limit": limit,
                 "crowd_alert": bool(is_live and current > limit),
                 "auto_capture_enabled": face_summary["enabled"],
+                "flip_front_camera": self._flip_front,
                 "captured_faces_count": face_summary["total_unique"],
                 "face_model_ready": face_summary["model_ready"],
                 "face_model_error": face_summary["model_error"],
@@ -812,6 +822,7 @@ def api_config():
     camera_manager.update_config(
         confidence=payload.get("confidence"),
         capacity_limit=payload.get("capacity_limit"),
+        flip_front=payload.get("flip_front_camera"),
     )
     return jsonify({"ok": True, "stats": camera_manager.get_stats()})
 

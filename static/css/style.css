@@ -482,6 +482,10 @@ select.control-input option {
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7);
 }
 
+.video-flipped {
+  transform: scaleX(-1);
+}
+
 .confirm-dialog::backdrop {
   background-color: rgba(5, 7, 10, 0.78);
 }

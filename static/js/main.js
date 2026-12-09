@@ -5,6 +5,7 @@
   const STORAGE_KEYS = {
     captureEnabled: "smartcctv_auto_capture_enabled",
     capturedFaces: "smartcctv_captured_faces",
+    flipFrontCamera: "smartcctv_flip_front_camera",
   };
 
   const PRESET_LABELS = {
@@ -29,6 +30,7 @@
     pollInFlight: false,
 
     autoCaptureEnabled: true,
+    flipFrontCamera: true,
     capturedFaces: [],
     lastKnownFaceCount: -1,
     galleryFetchInFlight: false,
@@ -109,6 +111,8 @@
     liveConfidenceValue: document.getElementById("live-confidence-value"),
     autoCaptureSwitch: document.getElementById("auto-capture-switch"),
     autoCaptureStateText: document.getElementById("auto-capture-state-text"),
+    flipFrontSwitch: document.getElementById("flip-front-switch"),
+    flipFrontStateText: document.getElementById("flip-front-state-text"),
 
     galleryTotalBadge: document.getElementById("gallery-total-badge"),
     galleryCaptureSwitch: document.getElementById("gallery-capture-switch"),
@@ -521,7 +525,13 @@
         const targetH = Math.max(1, Math.round((video.videoHeight / video.videoWidth) * targetW));
         capCanvas.width = targetW;
         capCanvas.height = targetH;
+        capCtx.save();
+        if (state.browserFacing === "user" && state.flipFrontCamera) {
+          capCtx.translate(targetW, 0);
+          capCtx.scale(-1, 1);
+        }
         capCtx.drawImage(video, 0, 0, targetW, targetH);
+        capCtx.restore();
 
         const blob = await new Promise((resolve) => capCanvas.toBlob(resolve, "image/jpeg", 0.68));
         if (!state.browserLoopActive) break;
@@ -589,6 +599,10 @@
 
       state.browserStream = stream;
       els.browserVideo.srcObject = stream;
+      els.browserVideo.classList.toggle(
+        "video-flipped",
+        facing === "user" && state.flipFrontCamera
+      );
       await els.browserVideo.play();
 
       state.activeMode = "browser";
@@ -1134,6 +1148,26 @@
     }
   }
 
+  function syncFlipFrontUI(enabled, syncServer = true) {
+    state.flipFrontCamera = Boolean(enabled);
+    if (els.flipFrontSwitch) {
+      els.flipFrontSwitch.setAttribute("aria-checked", String(state.flipFrontCamera));
+    }
+    if (els.flipFrontStateText) {
+      els.flipFrontStateText.textContent = state.flipFrontCamera ? "ON" : "OFF";
+    }
+    if (els.browserVideo) {
+      els.browserVideo.classList.toggle(
+        "video-flipped",
+        state.activeMode === "browser" && state.browserFacing === "user" && state.flipFrontCamera
+      );
+    }
+    safeWriteStorage(STORAGE_KEYS.flipFrontCamera, state.flipFrontCamera);
+    if (syncServer) {
+      scheduleConfigSync({ flip_front_camera: state.flipFrontCamera });
+    }
+  }
+
   function setupControls() {
     bind(els.startCameraBtn, "click", startCamera);
     bind(els.retryCameraBtn, "click", startCamera);
@@ -1142,6 +1176,7 @@
     bind(els.resetPeakBtn, "click", resetPeakCount);
     bind(els.autoCaptureSwitch, "click", () => toggleAutoCapture());
     bind(els.galleryCaptureSwitch, "click", () => toggleAutoCapture());
+    bind(els.flipFrontSwitch, "click", () => syncFlipFrontUI(!state.flipFrontCamera, true));
     bind(els.retryGalleryBtn, "click", () => fetchCapturedFaces(true));
 
     bind(els.resetAllFacesBtn, "click", () => {
@@ -1250,6 +1285,8 @@
     if (typeof savedCapturePref === "boolean") {
       toggleAutoCapture(savedCapturePref);
     }
+    const savedFlipFront = safeReadStorage(STORAGE_KEYS.flipFrontCamera, true);
+    syncFlipFrontUI(typeof savedFlipFront === "boolean" ? savedFlipFront : true, true);
 
     fetchCapturedFaces(true);
     pollStats();

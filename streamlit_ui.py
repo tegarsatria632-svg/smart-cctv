@@ -569,6 +569,10 @@ select:disabled {
   display: block;
 }
 
+.camera-video.is-flipped {
+  transform: scaleX(-1);
+}
+
 .camera-canvas {
   position: absolute;
   inset: 0;
@@ -1435,6 +1439,17 @@ DASHBOARD_HTML = """
                 <span id="auto-capture-state-text" class="font-telemetry">ON</span>
               </button>
             </div>
+
+            <div class="toggle-row">
+              <div>
+                <span id="flip-front-label" class="label-sm" style="display:block;">Anti-Mirror Kamera Depan</span>
+                <span class="label-muted">Balik horizontal kamera depan</span>
+              </div>
+              <button type="button" id="flip-front-switch" role="switch" aria-checked="true" aria-labelledby="flip-front-label" class="toggle-switch">
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                <span id="flip-front-state-text" class="font-telemetry">ON</span>
+              </button>
+            </div>
           </div>
         </div>
       </aside>
@@ -1630,6 +1645,8 @@ export default function (component) {
       activeTab: "live",
       modelLoaded: true,
       facing: "auto",
+      resolvedTrackFacing: "user",
+      flipFrontCamera: true,
       capacityLimit: 10,
       confidence: 0.75,
       autoCaptureEnabled: true,
@@ -1792,6 +1809,20 @@ function drawOverlayOnce(ctx, q) {
   c.fillText(hudText, 24, 14 + fontSize + 3);
 }
 
+function shouldFlipCurrentCamera(ctx) {
+  if (!ctx.flipFrontCamera) return false;
+  if (ctx.facing === "environment") return false;
+  if (ctx.facing === "user") return true;
+  return ctx.resolvedTrackFacing !== "environment";
+}
+
+function applyVideoFlipState(ctx, q) {
+  const video = q("#browser-video");
+  if (video) {
+    video.classList.toggle("is-flipped", shouldFlipCurrentCamera(ctx));
+  }
+}
+
 function sendNextFrame(ctx, q) {
   if (!ctx.isLive || ctx.activeTab !== "live" || ctx.isUploading) return;
   if (ctx.inFlightFrameId !== null) {
@@ -1810,7 +1841,13 @@ function sendNextFrame(ctx, q) {
   ctx.captureCanvas.width = targetW;
   ctx.captureCanvas.height = targetH;
   const c = ctx.captureCanvas.getContext("2d");
+  c.save();
+  if (shouldFlipCurrentCamera(ctx)) {
+    c.translate(targetW, 0);
+    c.scale(-1, 1);
+  }
   c.drawImage(video, 0, 0, targetW, targetH);
+  c.restore();
 
   const dataUrl = ctx.captureCanvas.toDataURL("image/jpeg", 0.68);
   ctx.frameCounter += 1;
@@ -1906,8 +1943,12 @@ async function startCamera(ctx, q) {
     }
 
     ctx.stream = stream;
+    const vTrack = stream.getVideoTracks()[0];
+    const trackSettings = vTrack && typeof vTrack.getSettings === "function" ? vTrack.getSettings() : {};
+    ctx.resolvedTrackFacing = trackSettings.facingMode || (ctx.facing === "environment" ? "environment" : "user");
     const video = q("#browser-video");
     video.srcObject = stream;
+    applyVideoFlipState(ctx, q);
     await video.play();
 
     ctx.isLive = true;
@@ -2177,6 +2218,17 @@ function setupOnce(parentElement, ctx, q) {
   };
   q("#auto-capture-switch").onclick = () => handleToggleCapture();
   q("#gallery-capture-switch").onclick = () => handleToggleCapture();
+
+  const syncFlipFrontUI = (enabled, persist = true) => {
+    ctx.flipFrontCamera = Boolean(enabled);
+    q("#flip-front-switch").setAttribute("aria-checked", String(ctx.flipFrontCamera));
+    q("#flip-front-state-text").textContent = ctx.flipFrontCamera ? "ON" : "OFF";
+    applyVideoFlipState(ctx, q);
+    if (persist) safeWriteStorage("smartcctv_flip_front_camera", ctx.flipFrontCamera);
+  };
+  q("#flip-front-switch").onclick = () => syncFlipFrontUI(!ctx.flipFrontCamera, true);
+  const savedFlipFront = safeReadStorage("smartcctv_flip_front_camera", true);
+  syncFlipFrontUI(typeof savedFlipFront === "boolean" ? savedFlipFront : true, false);
 
   const dialog = q("#confirm-reset-dialog");
   const clearAllFaces = () => {
