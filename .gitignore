@@ -3,5 +3,8 @@ __pycache__/
 *.py[cod]
 .DS_Store
 Thumbs.db
+models/
 static/uploads/*
 !static/uploads/.gitkeep
+static/captured_faces/*
+!static/captured_faces/.gitkeep

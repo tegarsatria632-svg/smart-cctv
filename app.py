@@ -11,6 +11,8 @@ from flask import Flask, Response, jsonify, render_template, request, send_from_
 import numpy as np
 from werkzeug.utils import secure_filename
 
+from face_capture import FaceCaptureManager
+
 try:
     from ultralytics import YOLO
 except ImportError as exc:
@@ -110,7 +112,16 @@ def clamp_capacity(value, fallback=DEFAULT_CAPACITY_LIMIT):
     return max(1, min(1000, parsed))
 
 
-def draw_detections_and_hud(frame, boxes, confidences, count, fps=None, capacity_limit=None, source_label=None):
+def draw_detections_and_hud(
+    frame,
+    boxes,
+    confidences,
+    count,
+    fps=None,
+    capacity_limit=None,
+    source_label=None,
+    track_ids=None,
+):
     annotated = frame.copy()
     height, width = annotated.shape[:2]
 
@@ -121,7 +132,9 @@ def draw_detections_and_hud(frame, boxes, confidences, count, fps=None, capacity
     font = cv2.FONT_HERSHEY_SIMPLEX
     font_scale = max(0.5, min(0.75, width / 1400.0))
 
-    for (x1, y1, x2, y2), score in zip(boxes, confidences):
+    ids_iter = track_ids if track_ids is not None else [None] * len(boxes)
+
+    for (x1, y1, x2, y2), score, tid in zip(boxes, confidences, ids_iter):
         p1 = (max(0, int(x1)), max(0, int(y1)))
         p2 = (min(width - 1, int(x2)), min(height - 1, int(y2)))
         cv2.rectangle(annotated, p1, p2, box_color, thickness)
@@ -133,7 +146,7 @@ def draw_detections_and_hud(frame, boxes, confidences, count, fps=None, capacity
         cv2.line(annotated, (p2[0], p1[1]), (p2[0] - corner_len, p1[1]), (153, 211, 52), c_thick)
         cv2.line(annotated, (p2[0], p1[1]), (p2[0], p1[1] + corner_len), (153, 211, 52), c_thick)
 
-        label = f"person {score:.2f}"
+        label = f"ID:{tid} person {score:.2f}" if tid is not None else f"person {score:.2f}"
         (tw, th), baseline = cv2.getTextSize(label, font, font_scale, 1)
         label_y1 = max(0, p1[1] - th - baseline - 6)
         label_y2 = label_y1 + th + baseline + 6
@@ -220,6 +233,47 @@ def run_person_detection(frame, conf):
         confidences = [float(c) for c in raw_confs.tolist()]
 
     return boxes_xyxy, confidences
+
+
+def reset_yolo_tracker():
+    if model is None:
+        return
+    with model_lock:
+        predictor = getattr(model, "predictor", None)
+        trackers = getattr(predictor, "trackers", None) if predictor is not None else None
+        if trackers:
+            for tracker in trackers:
+                if hasattr(tracker, "reset"):
+                    tracker.reset()
+
+
+def run_person_tracking(frame, conf):
+    if model is None:
+        raise RuntimeError(model_error or "Model YOLOv8 belum tersedia.")
+
+    with model_lock:
+        results = model.track(
+            source=frame,
+            conf=conf,
+            classes=person_class_ids,
+            persist=True,
+            tracker="bytetrack.yaml",
+            verbose=False,
+        )
+
+    boxes_xyxy = []
+    confidences = []
+    track_ids = []
+    if results and results[0].boxes is not None and len(results[0].boxes) > 0:
+        boxes_obj = results[0].boxes
+        boxes_xyxy = boxes_obj.xyxy.cpu().numpy().tolist()
+        confidences = [float(c) for c in boxes_obj.conf.cpu().numpy().tolist()]
+        if boxes_obj.id is not None:
+            track_ids = [int(i) for i in boxes_obj.id.cpu().numpy().tolist()]
+        else:
+            track_ids = [None] * len(boxes_xyxy)
+
+    return boxes_xyxy, confidences, track_ids
 
 
 def cleanup_old_uploads():
@@ -373,6 +427,8 @@ class CameraManager:
             self._latest_jpeg = None
             self._stop_event.clear()
 
+        reset_yolo_tracker()
+        face_capture_manager.reset_session_tracks()
         self._process_single_frame(first_frame, elapsed_sec=0.05)
 
         self._thread = threading.Thread(
@@ -419,8 +475,14 @@ class CameraManager:
             label = self._source_label
             prev_fps = self._fps
 
-        boxes, confs = run_person_detection(frame, conf)
+        boxes, confs, track_ids = run_person_tracking(frame, conf)
         count = len(boxes)
+
+        tracked_candidates = [
+            (tid, box) for box, tid in zip(boxes, track_ids) if tid is not None
+        ]
+        if tracked_candidates:
+            face_capture_manager.enqueue_candidates(frame, tracked_candidates)
 
         instant_fps = 1.0 / max(elapsed_sec, 1e-3)
         smooth_fps = instant_fps if prev_fps <= 0 else (0.75 * prev_fps + 0.25 * instant_fps)
@@ -433,6 +495,7 @@ class CameraManager:
             fps=smooth_fps,
             capacity_limit=cap_limit,
             source_label=label,
+            track_ids=track_ids,
         )
         encoded_ok, buffer = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
         if not encoded_ok:
@@ -513,6 +576,8 @@ class CameraManager:
             worker.join(timeout=3.0)
         self._thread = None
         self._cleanup_resources()
+        reset_yolo_tracker()
+        face_capture_manager.reset_session_tracks()
 
     def update_config(self, confidence=None, capacity_limit=None):
         with self._lock:
@@ -541,6 +606,7 @@ class CameraManager:
             is_live = self._running
             current = self._current_count if is_live else 0
             limit = self._capacity_limit
+            face_summary = face_capture_manager.get_status_summary()
             return {
                 "current_count": current,
                 "peak_count": self._peak_count,
@@ -552,6 +618,10 @@ class CameraManager:
                 "confidence": self._confidence,
                 "capacity_limit": limit,
                 "crowd_alert": bool(is_live and current > limit),
+                "auto_capture_enabled": face_summary["enabled"],
+                "captured_faces_count": face_summary["total_unique"],
+                "face_model_ready": face_summary["model_ready"],
+                "face_model_error": face_summary["model_error"],
                 "model_loaded": model is not None,
                 "model_error": model_error,
                 "last_error": self._last_error,
@@ -579,8 +649,10 @@ class CameraManager:
             )
 
 
+face_capture_manager = FaceCaptureManager(BASE_DIR)
 camera_manager = CameraManager()
 atexit.register(camera_manager.stop)
+atexit.register(face_capture_manager.shutdown)
 
 
 def get_lan_ip():
@@ -676,9 +748,15 @@ def api_detect_frame():
         facing = "environment"
 
     try:
-        boxes, confs = run_person_detection(frame, conf)
+        boxes, confs, track_ids = run_person_tracking(frame, conf)
     except Exception as exc:
         return jsonify({"ok": False, "error": f"Gagal mendeteksi frame: {exc}"}), 500
+
+    tracked_candidates = [
+        (tid, box) for box, tid in zip(boxes, track_ids) if tid is not None
+    ]
+    if tracked_candidates:
+        face_capture_manager.enqueue_candidates(frame, tracked_candidates)
 
     height, width = frame.shape[:2]
     detections = [
@@ -688,8 +766,9 @@ def api_detect_frame():
             "x2": round(box[2], 1),
             "y2": round(box[3], 1),
             "conf": round(score, 3),
+            "track_id": tid,
         }
-        for box, score in zip(boxes, confs)
+        for box, score, tid in zip(boxes, confs, track_ids)
     ]
 
     camera_manager.record_browser_frame(
@@ -725,6 +804,76 @@ def api_config():
 def api_reset_peak():
     camera_manager.reset_peak()
     return jsonify({"ok": True, "stats": camera_manager.get_stats()})
+
+
+@app.route("/api/captured_faces", methods=["GET"])
+def api_get_captured_faces():
+    summary = face_capture_manager.get_status_summary()
+    return jsonify(
+        {
+            "ok": True,
+            "enabled": summary["enabled"],
+            "total_unique": summary["total_unique"],
+            "model_ready": summary["model_ready"],
+            "model_error": summary["model_error"],
+            "faces": face_capture_manager.list_faces(),
+        }
+    )
+
+
+@app.route("/api/toggle_capture", methods=["POST"])
+def api_toggle_capture():
+    payload = request.get_json(silent=True) or {}
+    if "enabled" in payload:
+        enabled = face_capture_manager.set_enabled(bool(payload["enabled"]))
+    else:
+        enabled = face_capture_manager.set_enabled(not face_capture_manager.is_enabled())
+    summary = face_capture_manager.get_status_summary()
+    return jsonify(
+        {
+            "ok": True,
+            "enabled": enabled,
+            "total_unique": summary["total_unique"],
+            "stats": camera_manager.get_stats(),
+        }
+    )
+
+
+@app.route("/api/captured_faces", methods=["DELETE"])
+def api_clear_captured_faces():
+    face_capture_manager.clear_all()
+    return jsonify(
+        {
+            "ok": True,
+            "total_unique": 0,
+            "faces": [],
+            "stats": camera_manager.get_stats(),
+        }
+    )
+
+
+@app.route("/api/captured_faces/<face_id>", methods=["DELETE"])
+def api_delete_captured_face(face_id):
+    deleted = face_capture_manager.delete_face(face_id)
+    if not deleted:
+        return jsonify({"ok": False, "error": "Data wajah tidak ditemukan."}), 404
+    summary = face_capture_manager.get_status_summary()
+    return jsonify(
+        {
+            "ok": True,
+            "deleted_id": face_id,
+            "total_unique": summary["total_unique"],
+            "stats": camera_manager.get_stats(),
+        }
+    )
+
+
+@app.route("/api/captured_faces/<face_id>/download", methods=["GET"])
+def api_download_captured_face(face_id):
+    target = face_capture_manager.get_face_file(face_id)
+    if target is None:
+        return jsonify({"ok": False, "error": "File foto wajah tidak ditemukan."}), 404
+    return send_from_directory(target.parent, target.name, as_attachment=True)
 
 
 @app.route("/api/detect-image", methods=["POST"])

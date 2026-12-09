@@ -2,6 +2,10 @@
   const ALLOWED_EXTS = [".jpg", ".jpeg", ".png"];
   const MAX_FILE_BYTES = 16 * 1024 * 1024;
   const POLL_INTERVAL_MS = 500;
+  const STORAGE_KEYS = {
+    captureEnabled: "smartcctv_auto_capture_enabled",
+    capturedFaces: "smartcctv_captured_faces",
+  };
 
   const PRESET_LABELS = {
     "server:0": "Kamera Depan",
@@ -24,6 +28,11 @@
     configDebounceTimer: null,
     pollInFlight: false,
 
+    autoCaptureEnabled: true,
+    capturedFaces: [],
+    lastKnownFaceCount: -1,
+    galleryFetchInFlight: false,
+
     browserStream: null,
     browserFacing: "environment",
     browserLoopActive: false,
@@ -35,10 +44,15 @@
 
   const els = {
     tabLive: document.getElementById("tab-live"),
+    tabGallery: document.getElementById("tab-gallery"),
     tabUpload: document.getElementById("tab-upload"),
+    tabGalleryCount: document.getElementById("tab-gallery-count"),
     panelLive: document.getElementById("panel-live"),
+    panelGallery: document.getElementById("panel-gallery"),
     panelUpload: document.getElementById("panel-upload"),
     backToLiveBtn: document.getElementById("back-to-live-btn"),
+    galleryBackToLiveBtn: document.getElementById("gallery-back-to-live-btn"),
+    openGalleryQuickBtn: document.getElementById("open-gallery-quick-btn"),
 
     modelErrorBanner: document.getElementById("model-error-banner"),
     modelErrorText: document.getElementById("model-error-text"),
@@ -85,6 +99,7 @@
     statPeakCount: document.getElementById("stat-peak-count"),
     resetPeakBtn: document.getElementById("reset-peak-btn"),
     statFps: document.getElementById("stat-fps"),
+    statUniqueFaces: document.getElementById("stat-unique-faces"),
 
     cameraPresetSelect: document.getElementById("camera-preset-select"),
     customSourceGroup: document.getElementById("custom-source-group"),
@@ -94,6 +109,24 @@
     capacityLimitInput: document.getElementById("capacity-limit-input"),
     liveConfidenceSlider: document.getElementById("live-confidence-slider"),
     liveConfidenceValue: document.getElementById("live-confidence-value"),
+    autoCaptureSwitch: document.getElementById("auto-capture-switch"),
+    autoCaptureStateText: document.getElementById("auto-capture-state-text"),
+
+    galleryTotalBadge: document.getElementById("gallery-total-badge"),
+    galleryCaptureSwitch: document.getElementById("gallery-capture-switch"),
+    galleryCaptureStateText: document.getElementById("gallery-capture-state-text"),
+    resetAllFacesBtn: document.getElementById("reset-all-faces-btn"),
+    faceModelErrorBanner: document.getElementById("face-model-error-banner"),
+    faceModelErrorText: document.getElementById("face-model-error-text"),
+    galleryLoadingState: document.getElementById("gallery-loading-state"),
+    galleryErrorState: document.getElementById("gallery-error-state"),
+    galleryErrorMessage: document.getElementById("gallery-error-message"),
+    retryGalleryBtn: document.getElementById("retry-gallery-btn"),
+    galleryEmptyState: document.getElementById("gallery-empty-state"),
+    galleryGrid: document.getElementById("gallery-grid"),
+    confirmResetDialog: document.getElementById("confirm-reset-dialog"),
+    cancelResetDialogBtn: document.getElementById("cancel-reset-dialog-btn"),
+    confirmResetDialogBtn: document.getElementById("confirm-reset-dialog-btn"),
 
     uploadForm: document.getElementById("upload-form"),
     uploadDropzone: document.getElementById("upload-dropzone"),
@@ -127,49 +160,71 @@
   }
 
   function activateTab(target) {
-    const isLive = target === "live";
-    if (els.tabLive) {
-      els.tabLive.setAttribute("aria-selected", String(isLive));
-      els.tabLive.tabIndex = isLive ? 0 : -1;
-    }
-    if (els.tabUpload) {
-      els.tabUpload.setAttribute("aria-selected", String(!isLive));
-      els.tabUpload.tabIndex = isLive ? -1 : 0;
-    }
-    if (els.panelLive) {
-      els.panelLive.hidden = !isLive;
-      els.panelLive.classList.toggle("hidden", !isLive);
-    }
-    if (els.panelUpload) {
-      els.panelUpload.hidden = isLive;
-      els.panelUpload.classList.toggle("hidden", isLive);
+    const entries = [
+      { key: "live", tab: els.tabLive, panel: els.panelLive },
+      { key: "gallery", tab: els.tabGallery, panel: els.panelGallery },
+      { key: "upload", tab: els.tabUpload, panel: els.panelUpload },
+    ];
+    entries.forEach(({ key, tab, panel }) => {
+      const active = key === target;
+      if (tab) {
+        tab.setAttribute("aria-selected", String(active));
+        tab.tabIndex = active ? 0 : -1;
+      }
+      if (panel) {
+        panel.hidden = !active;
+        panel.classList.toggle("hidden", !active);
+      }
+    });
+    if (target === "gallery") {
+      fetchCapturedFaces(false);
     }
   }
 
   function setupTabs() {
-    const tabs = [els.tabLive, els.tabUpload].filter(Boolean);
+    const tabOrder = [
+      { key: "live", el: els.tabLive },
+      { key: "gallery", el: els.tabGallery },
+      { key: "upload", el: els.tabUpload },
+    ].filter((item) => Boolean(item.el));
+
     bind(els.tabLive, "click", () => activateTab("live"));
+    bind(els.tabGallery, "click", () => activateTab("gallery"));
     bind(els.tabUpload, "click", () => activateTab("upload"));
     bind(els.backToLiveBtn, "click", () => {
       activateTab("live");
       if (els.tabLive) els.tabLive.focus();
     });
+    bind(els.galleryBackToLiveBtn, "click", () => {
+      activateTab("live");
+      if (els.tabLive) els.tabLive.focus();
+    });
+    bind(els.openGalleryQuickBtn, "click", () => {
+      activateTab("gallery");
+      if (els.tabGallery) els.tabGallery.focus();
+    });
 
-    tabs.forEach((tab, index) => {
-      tab.addEventListener("keydown", (event) => {
-        if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+    tabOrder.forEach(({ el }, index) => {
+      el.addEventListener("keydown", (event) => {
+        if (event.key === "ArrowRight") {
           event.preventDefault();
-          const nextIndex = (index + 1) % tabs.length;
-          tabs[nextIndex].focus();
-          activateTab(nextIndex === 0 ? "live" : "upload");
+          const next = tabOrder[(index + 1) % tabOrder.length];
+          next.el.focus();
+          activateTab(next.key);
+        } else if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          const prev = tabOrder[(index - 1 + tabOrder.length) % tabOrder.length];
+          prev.el.focus();
+          activateTab(prev.key);
         } else if (event.key === "Home") {
           event.preventDefault();
-          tabs[0].focus();
-          activateTab("live");
+          tabOrder[0].el.focus();
+          activateTab(tabOrder[0].key);
         } else if (event.key === "End") {
           event.preventDefault();
-          tabs[1].focus();
-          activateTab("upload");
+          const last = tabOrder[tabOrder.length - 1];
+          last.el.focus();
+          activateTab(last.key);
         }
       });
     });
@@ -322,6 +377,24 @@
       els.monitorSourceBadge.textContent = stats.source_label;
     }
 
+    if (typeof stats.auto_capture_enabled === "boolean") {
+      syncAutoCaptureUI(stats.auto_capture_enabled, false);
+    }
+    if (typeof stats.captured_faces_count === "number") {
+      updateFaceCountDisplays(stats.captured_faces_count);
+      if (stats.captured_faces_count !== state.lastKnownFaceCount) {
+        state.lastKnownFaceCount = stats.captured_faces_count;
+        fetchCapturedFaces(false);
+      }
+    }
+    if (els.faceModelErrorBanner && els.faceModelErrorText) {
+      const showFaceErr = stats.face_model_ready === false && Boolean(stats.face_model_error);
+      els.faceModelErrorBanner.classList.toggle("hidden", !showFaceErr);
+      if (showFaceErr) {
+        els.faceModelErrorText.textContent = stats.face_model_error;
+      }
+    }
+
     updateCrowdUI(stats.current_count ?? 0, stats.capacity_limit ?? state.capacityLimit, isLive);
 
     if (!state.isConnecting && !state.browserLoopActive) {
@@ -401,7 +474,10 @@
       ctx.strokeStyle = "#10b981";
       ctx.strokeRect(x1, y1, w, h);
 
-      const label = `person ${Number(det.conf).toFixed(2)}`;
+      const label =
+        det.track_id !== null && det.track_id !== undefined
+          ? `ID:${det.track_id} person ${Number(det.conf).toFixed(2)}`
+          : `person ${Number(det.conf).toFixed(2)}`;
       const textWidth = ctx.measureText(label).width;
       const boxH = 22;
       const ly = Math.max(0, y1 - boxH);
@@ -829,12 +905,260 @@
     els.browseFileBtn.focus();
   }
 
+  function safeReadStorage(key, fallback) {
+    try {
+      const raw = window.localStorage.getItem(key);
+      return raw === null ? fallback : JSON.parse(raw);
+    } catch (_err) {
+      return fallback;
+    }
+  }
+
+  function safeWriteStorage(key, value) {
+    try {
+      window.localStorage.setItem(key, JSON.stringify(value));
+    } catch (_err) {
+      // Ignore storage quota or privacy-mode errors.
+    }
+  }
+
+  function updateFaceCountDisplays(count) {
+    const safeCount = Math.max(0, Number(count) || 0);
+    if (els.tabGalleryCount) els.tabGalleryCount.textContent = String(safeCount);
+    if (els.statUniqueFaces) els.statUniqueFaces.textContent = String(safeCount);
+    if (els.galleryTotalBadge) els.galleryTotalBadge.textContent = String(safeCount);
+    if (els.resetAllFacesBtn) els.resetAllFacesBtn.disabled = safeCount === 0;
+  }
+
+  function syncAutoCaptureUI(enabled, persistLocal = true) {
+    state.autoCaptureEnabled = Boolean(enabled);
+    const label = state.autoCaptureEnabled ? "ON" : "OFF";
+    if (els.autoCaptureSwitch) {
+      els.autoCaptureSwitch.setAttribute("aria-checked", String(state.autoCaptureEnabled));
+    }
+    if (els.autoCaptureStateText) {
+      els.autoCaptureStateText.textContent = label;
+    }
+    if (els.galleryCaptureSwitch) {
+      els.galleryCaptureSwitch.setAttribute("aria-checked", String(state.autoCaptureEnabled));
+    }
+    if (els.galleryCaptureStateText) {
+      els.galleryCaptureStateText.textContent = label;
+    }
+    if (persistLocal) {
+      safeWriteStorage(STORAGE_KEYS.captureEnabled, state.autoCaptureEnabled);
+    }
+  }
+
+  async function toggleAutoCapture(explicitValue = null) {
+    const nextValue = explicitValue === null ? !state.autoCaptureEnabled : Boolean(explicitValue);
+    syncAutoCaptureUI(nextValue, true);
+    try {
+      const response = await fetch("/api/toggle_capture", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: nextValue }),
+      });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (typeof data.enabled === "boolean") {
+        syncAutoCaptureUI(data.enabled, true);
+      }
+    } catch (_err) {
+      // Keep local preference; polling will reconcile.
+    }
+  }
+
+  function setGalleryView(view, errorMsg = "") {
+    if (els.galleryLoadingState) {
+      els.galleryLoadingState.classList.toggle("hidden", view !== "loading");
+      els.galleryLoadingState.classList.toggle("flex", view === "loading");
+    }
+    if (els.galleryErrorState) {
+      els.galleryErrorState.classList.toggle("hidden", view !== "error");
+      els.galleryErrorState.classList.toggle("flex", view === "error");
+      if (view === "error" && els.galleryErrorMessage) {
+        els.galleryErrorMessage.textContent = errorMsg || "Gagal memuat daftar wajah.";
+      }
+    }
+    if (els.galleryEmptyState) {
+      els.galleryEmptyState.classList.toggle("hidden", view !== "empty");
+      els.galleryEmptyState.classList.toggle("flex", view === "empty");
+    }
+    if (els.galleryGrid) {
+      els.galleryGrid.classList.toggle("hidden", view !== "grid");
+    }
+  }
+
+  function renderGalleryFaces(faces) {
+    state.capturedFaces = Array.isArray(faces) ? faces : [];
+    updateFaceCountDisplays(state.capturedFaces.length);
+
+    if (!els.galleryGrid) return;
+    els.galleryGrid.innerHTML = "";
+
+    if (state.capturedFaces.length === 0) {
+      setGalleryView("empty");
+      return;
+    }
+
+    const fragment = document.createDocumentFragment();
+    state.capturedFaces.forEach((face) => {
+      const card = document.createElement("article");
+      card.className = "face-card";
+
+      const imgWrap = document.createElement("div");
+      imgWrap.className = "aspect-square w-full overflow-hidden bg-[#07090d]";
+
+      const img = document.createElement("img");
+      img.src = face.image_url;
+      img.width = 240;
+      img.height = 240;
+      img.loading = "lazy";
+      img.alt = `Wajah tertangkap ID ${face.track_id ?? "-"} pada ${face.timestamp || ""}`;
+      img.className = "h-full w-full object-cover";
+      imgWrap.appendChild(img);
+
+      const body = document.createElement("div");
+      body.className = "flex flex-1 flex-col gap-3 p-3";
+
+      const meta = document.createElement("div");
+      meta.className = "flex items-center justify-between gap-2 text-xs";
+
+      const idTag = document.createElement("span");
+      idTag.className = "rounded border border-[#262d3b] bg-[#13171f] px-2 py-0.5 font-telemetry font-semibold text-[#34d399]";
+      idTag.textContent = face.track_id !== null && face.track_id !== undefined ? `ID #${face.track_id}` : "Wajah";
+
+      const timeEl = document.createElement("span");
+      timeEl.className = "truncate font-telemetry text-[#bcc5d3]";
+      timeEl.textContent = face.timestamp || "-";
+
+      meta.appendChild(idTag);
+      meta.appendChild(timeEl);
+
+      const actions = document.createElement("div");
+      actions.className = "mt-auto grid grid-cols-2 gap-2";
+
+      const downloadLink = document.createElement("a");
+      downloadLink.href = face.download_url || face.image_url;
+      downloadLink.setAttribute("download", face.filename || "wajah.jpg");
+      downloadLink.className = "btn-base btn-secondary px-2 text-xs";
+      downloadLink.textContent = "Unduh";
+
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "btn-base btn-danger px-2 text-xs";
+      deleteBtn.textContent = "Hapus";
+      deleteBtn.addEventListener("click", () => deleteSingleFace(face.id, deleteBtn));
+
+      actions.appendChild(downloadLink);
+      actions.appendChild(deleteBtn);
+
+      body.appendChild(meta);
+      body.appendChild(actions);
+
+      card.appendChild(imgWrap);
+      card.appendChild(body);
+      fragment.appendChild(card);
+    });
+
+    els.galleryGrid.appendChild(fragment);
+    setGalleryView("grid");
+  }
+
+  async function fetchCapturedFaces(showLoading = false) {
+    if (state.galleryFetchInFlight) return;
+    state.galleryFetchInFlight = true;
+    if (showLoading && state.capturedFaces.length === 0) {
+      setGalleryView("loading");
+    }
+
+    try {
+      const response = await fetch("/api/captured_faces", { cache: "no-store" });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const data = await response.json();
+      if (!data.ok) {
+        throw new Error(data.error || "Gagal memuat galeri wajah.");
+      }
+      state.lastKnownFaceCount = data.total_unique ?? (data.faces ? data.faces.length : 0);
+      safeWriteStorage(STORAGE_KEYS.capturedFaces, data.faces || []);
+      renderGalleryFaces(data.faces || []);
+      if (typeof data.enabled === "boolean") {
+        syncAutoCaptureUI(data.enabled, true);
+      }
+    } catch (err) {
+      if (state.capturedFaces.length === 0) {
+        setGalleryView("error", err ? err.message : "Gagal memuat daftar wajah.");
+      }
+    } finally {
+      state.galleryFetchInFlight = false;
+    }
+  }
+
+  async function deleteSingleFace(faceId, btnEl) {
+    if (btnEl) btnEl.disabled = true;
+    try {
+      const response = await fetch(`/api/captured_faces/${encodeURIComponent(faceId)}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        if (btnEl) btnEl.disabled = false;
+        return;
+      }
+      const nextFaces = state.capturedFaces.filter((f) => f.id !== faceId);
+      state.lastKnownFaceCount = nextFaces.length;
+      safeWriteStorage(STORAGE_KEYS.capturedFaces, nextFaces);
+      renderGalleryFaces(nextFaces);
+    } catch (_err) {
+      if (btnEl) btnEl.disabled = false;
+    }
+  }
+
+  async function clearAllCapturedFaces() {
+    if (els.confirmResetDialogBtn) els.confirmResetDialogBtn.disabled = true;
+    try {
+      const response = await fetch("/api/captured_faces", { method: "DELETE" });
+      if (!response.ok) return;
+      state.lastKnownFaceCount = 0;
+      try {
+        window.localStorage.removeItem(STORAGE_KEYS.capturedFaces);
+      } catch (_err) {
+        // Ignore storage errors.
+      }
+      renderGalleryFaces([]);
+      if (els.confirmResetDialog && els.confirmResetDialog.open) {
+        els.confirmResetDialog.close();
+      }
+    } finally {
+      if (els.confirmResetDialogBtn) els.confirmResetDialogBtn.disabled = false;
+    }
+  }
+
   function setupControls() {
     bind(els.startCameraBtn, "click", startCamera);
     bind(els.retryCameraBtn, "click", startCamera);
     bind(els.stopCameraBtn, "click", stopCamera);
     bind(els.flipCameraBtn, "click", flipCamera);
     bind(els.resetPeakBtn, "click", resetPeakCount);
+    bind(els.autoCaptureSwitch, "click", () => toggleAutoCapture());
+    bind(els.galleryCaptureSwitch, "click", () => toggleAutoCapture());
+    bind(els.retryGalleryBtn, "click", () => fetchCapturedFaces(true));
+
+    bind(els.resetAllFacesBtn, "click", () => {
+      if (els.confirmResetDialog && typeof els.confirmResetDialog.showModal === "function") {
+        els.confirmResetDialog.showModal();
+      } else if (window.confirm("Hapus semua foto wajah dan reset data anti-duplikat?")) {
+        clearAllCapturedFaces();
+      }
+    });
+    bind(els.cancelResetDialogBtn, "click", () => {
+      if (els.confirmResetDialog && els.confirmResetDialog.open) {
+        els.confirmResetDialog.close();
+      }
+    });
+    bind(els.confirmResetDialogBtn, "click", clearAllCapturedFaces);
 
     bind(els.fallbackBrowserRearBtn, "click", async () => {
       if (els.cameraPresetSelect) {
@@ -918,6 +1242,18 @@
     updatePresetUI();
     syncConfidenceUI(parseFloat(els.liveConfidenceSlider?.value) || 0.75);
     setCapacityLimit(els.capacityLimitInput?.value || 10, false);
+
+    // Hydrate gallery and toggle immediately from localStorage before server sync.
+    const cachedFaces = safeReadStorage(STORAGE_KEYS.capturedFaces, null);
+    if (Array.isArray(cachedFaces) && cachedFaces.length > 0) {
+      renderGalleryFaces(cachedFaces);
+    }
+    const savedCapturePref = safeReadStorage(STORAGE_KEYS.captureEnabled, null);
+    if (typeof savedCapturePref === "boolean") {
+      toggleAutoCapture(savedCapturePref);
+    }
+
+    fetchCapturedFaces(true);
     pollStats();
     setInterval(pollStats, POLL_INTERVAL_MS);
   }

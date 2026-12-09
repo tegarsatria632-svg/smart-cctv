@@ -39,7 +39,7 @@
 
       <div class="flex items-center justify-between gap-3">
         <nav aria-label="Mode Pemantauan" class="w-full sm:w-auto">
-          <div role="tablist" aria-label="Pilihan Mode Pemantauan" class="mode-switcher grid grid-cols-2 gap-1.5 sm:inline-flex">
+          <div role="tablist" aria-label="Pilihan Mode Pemantauan" class="mode-switcher grid grid-cols-3 gap-1.5 sm:inline-flex">
             <button
               type="button"
               id="tab-live"
@@ -47,13 +47,31 @@
               aria-selected="true"
               aria-controls="panel-live"
               tabindex="0"
-              class="mode-tab w-full sm:w-auto"
+              class="mode-tab w-full px-2.5 text-xs sm:w-auto sm:px-4 sm:text-sm"
             >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" class="shrink-0" aria-hidden="true">
                 <rect x="1.5" y="3.5" width="9.5" height="9" rx="1.5" />
                 <path d="M11 6.5l3.5-2v7L11 9.5" />
               </svg>
               <span>Live CCTV</span>
+            </button>
+            <button
+              type="button"
+              id="tab-gallery"
+              role="tab"
+              aria-selected="false"
+              aria-controls="panel-gallery"
+              tabindex="-1"
+              class="mode-tab w-full px-2.5 text-xs sm:w-auto sm:px-4 sm:text-sm"
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" class="shrink-0" aria-hidden="true">
+                <circle cx="8" cy="6" r="2.75" />
+                <path d="M3.2 13.5c.8-2.3 2.5-3.5 4.8-3.5s4 1.2 4.8 3.5" />
+              </svg>
+              <span>Galeri Wajah</span>
+              <span id="tab-gallery-count" class="rounded bg-[#1b212c] px-1.5 py-0.5 text-[11px] font-telemetry text-[#34d399]">
+                {{ initial_stats.captured_faces_count }}
+              </span>
             </button>
             <button
               type="button"
@@ -62,9 +80,9 @@
               aria-selected="false"
               aria-controls="panel-upload"
               tabindex="-1"
-              class="mode-tab w-full sm:w-auto"
+              class="mode-tab w-full px-2.5 text-xs sm:w-auto sm:px-4 sm:text-sm"
             >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" class="shrink-0" aria-hidden="true">
                 <path d="M8 10.5V2.5M5 5.5L8 2.5l3 3" />
                 <path d="M2.5 11v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2" />
               </svg>
@@ -305,6 +323,18 @@
               </dd>
             </div>
           </dl>
+
+          <div class="instrument-well mt-3 flex items-center justify-between gap-3 p-3">
+            <div>
+              <p class="text-xs text-[#9aa5b4]">Wajah Unik Tertangkap</p>
+              <p id="stat-unique-faces" class="mt-0.5 text-xl font-semibold font-telemetry text-[#34d399]">
+                {{ initial_stats.captured_faces_count }}
+              </p>
+            </div>
+            <button type="button" id="open-gallery-quick-btn" class="btn-base btn-secondary px-3 text-xs">
+              Lihat Galeri
+            </button>
+          </div>
         </div>
 
         <div class="panel-console p-4 sm:p-5">
@@ -393,9 +423,115 @@
                 <span>0.90</span>
               </div>
             </div>
+
+            <div class="flex items-center justify-between gap-3 border-t border-[#262d3b] pt-3.5">
+              <div>
+                <span id="auto-capture-label" class="block text-xs font-medium text-[#bcc5d3]">
+                  Auto-Capture Wajah
+                </span>
+                <span class="text-[11px] text-[#9aa5b4]">Anti-duplikat lokal</span>
+              </div>
+              <button
+                type="button"
+                id="auto-capture-switch"
+                role="switch"
+                aria-checked="{{ 'true' if initial_stats.auto_capture_enabled else 'false' }}"
+                aria-labelledby="auto-capture-label"
+                class="toggle-switch"
+              >
+                <span class="toggle-track" aria-hidden="true">
+                  <span class="toggle-thumb"></span>
+                </span>
+                <span id="auto-capture-state-text" class="font-telemetry">
+                  {{ 'ON' if initial_stats.auto_capture_enabled else 'OFF' }}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       </aside>
+    </section>
+
+    <section
+      id="panel-gallery"
+      role="tabpanel"
+      aria-labelledby="tab-gallery"
+      hidden
+      class="hidden space-y-5"
+    >
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div class="flex flex-wrap items-center gap-3">
+          <h2 class="text-lg font-semibold text-[#f4f6fa]">Galeri Wajah Tertangkap</h2>
+          <span class="inline-flex items-center gap-1.5 rounded border border-[#10b981] bg-[#064e3b] px-2.5 py-1 text-xs font-semibold font-telemetry text-[#ecfdf5]">
+            Total Wajah Unik: <span id="gallery-total-badge">{{ initial_stats.captured_faces_count }}</span>
+          </span>
+        </div>
+
+        <div class="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          <button
+            type="button"
+            id="gallery-capture-switch"
+            role="switch"
+            aria-checked="{{ 'true' if initial_stats.auto_capture_enabled else 'false' }}"
+            aria-label="Aktifkan atau nonaktifkan Auto-Capture Wajah"
+            class="toggle-switch justify-center"
+          >
+            <span class="toggle-track" aria-hidden="true">
+              <span class="toggle-thumb"></span>
+            </span>
+            <span>Auto-Capture: <strong id="gallery-capture-state-text" class="font-telemetry">{{ 'ON' if initial_stats.auto_capture_enabled else 'OFF' }}</strong></span>
+          </button>
+
+          <button
+            type="button"
+            id="reset-all-faces-btn"
+            class="btn-base btn-danger w-full sm:w-auto"
+            {% if initial_stats.captured_faces_count == 0 %}disabled{% endif %}
+          >
+            Reset Semua Data
+          </button>
+
+          <button type="button" id="gallery-back-to-live-btn" class="btn-base btn-secondary w-full sm:w-auto">
+            Kembali ke Live CCTV
+          </button>
+        </div>
+      </div>
+
+      <div
+        id="face-model-error-banner"
+        role="alert"
+        class="rounded-lg border border-[#ef4444] bg-[#450a0a] px-4 py-3 text-sm text-[#fecaca] {% if initial_stats.face_model_ready %}hidden{% endif %}"
+      >
+        <strong class="font-semibold text-white">Detektor wajah belum siap:</strong>
+        <span id="face-model-error-text">{{ initial_stats.face_model_error or '' }}</span>
+      </div>
+
+      <div class="panel-console p-4 sm:p-5">
+        <div id="gallery-loading-state" role="status" aria-live="polite" class="hidden min-h-[260px] flex-col items-center justify-center gap-3 py-10 text-center">
+          <div class="loading-spinner" aria-hidden="true"></div>
+          <p class="text-sm font-medium text-[#f4f6fa]">Memuat galeri wajah...</p>
+        </div>
+
+        <div id="gallery-error-state" role="alert" class="hidden min-h-[260px] flex-col items-center justify-center gap-3 rounded-md bg-[#1a0a0c] px-6 py-10 text-center">
+          <p id="gallery-error-message" class="text-sm text-[#fecaca]">Gagal memuat daftar wajah.</p>
+          <button type="button" id="retry-gallery-btn" class="btn-base btn-secondary">
+            Muat Ulang
+          </button>
+        </div>
+
+        <div id="gallery-empty-state" class="cctv-frame flex min-h-[280px] flex-col items-center justify-center gap-2.5 px-6 py-10 text-center">
+          <span class="reticle-corner reticle-tl" aria-hidden="true"></span>
+          <span class="reticle-corner reticle-tr" aria-hidden="true"></span>
+          <span class="reticle-corner reticle-bl" aria-hidden="true"></span>
+          <span class="reticle-corner reticle-br" aria-hidden="true"></span>
+          <p class="text-sm font-semibold text-[#f4f6fa]">Belum ada wajah tertangkap</p>
+          <p class="max-w-md text-xs text-[#bcc5d3]">
+            Aktifkan Auto-Capture Wajah pada mode Live CCTV lalu tekan Mulai Kamera. Setiap orang unik akan tersimpan otomatis di sini.
+          </p>
+        </div>
+
+        <div id="gallery-grid" class="hidden grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4"></div>
+      </div>
     </section>
 
     <section
@@ -579,6 +715,25 @@
       </div>
     </section>
   </main>
+
+  <dialog id="confirm-reset-dialog" class="confirm-dialog" aria-labelledby="confirm-reset-title">
+    <div class="p-5">
+      <h2 id="confirm-reset-title" class="text-base font-semibold text-[#f4f6fa]">
+        Reset Semua Data Wajah?
+      </h2>
+      <p class="mt-2 text-sm text-[#bcc5d3]">
+        Tindakan ini akan menghapus seluruh foto wajah di penyimpanan lokal server, mereset ingatan anti-duplikat, dan membersihkan cache browser.
+      </p>
+      <div class="mt-5 flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
+        <button type="button" id="cancel-reset-dialog-btn" class="btn-base btn-secondary w-full sm:w-auto">
+          Batal
+        </button>
+        <button type="button" id="confirm-reset-dialog-btn" class="btn-base btn-danger w-full sm:w-auto">
+          Hapus Semua
+        </button>
+      </div>
+    </div>
+  </dialog>
 
   <footer class="mt-auto border-t border-[#262d3b] bg-[#0e1117]">
     <div class="mx-auto flex w-full max-w-7xl items-center justify-between px-4 py-3 text-xs text-[#9aa5b4] sm:px-6">

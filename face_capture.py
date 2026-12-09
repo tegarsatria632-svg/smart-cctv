@@ -1,0 +1,430 @@
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import queue
+import threading
+import time
+import urllib.request
+import uuid
+
+import cv2
+import numpy as np
+
+YUNET_FILENAME = "face_detection_yunet_2023mar.onnx"
+SFACE_FILENAME = "face_recognition_sface_2021dec.onnx"
+
+YUNET_URL = (
+    "https://github.com/opencv/opencv_zoo/raw/main/models/"
+    "face_detection_yunet/face_detection_yunet_2023mar.onnx"
+)
+SFACE_URL = (
+    "https://github.com/opencv/opencv_zoo/raw/main/models/"
+    "face_recognition_sface/face_recognition_sface_2021dec.onnx"
+)
+
+MIN_FACE_SIZE = 60
+MIN_FACE_SCORE = 0.72
+MIN_SHARPNESS = 22.0
+COSINE_SIMILARITY_THRESHOLD = 0.38
+TRACK_RETRY_INTERVAL_SEC = 0.7
+
+
+class FaceCaptureManager:
+    def __init__(self, base_dir: Path):
+        self.base_dir = Path(base_dir)
+        self.models_dir = self.base_dir / "models"
+        self.faces_dir = self.base_dir / "static" / "captured_faces"
+        self.metadata_path = self.faces_dir / "metadata.json"
+
+        self.models_dir.mkdir(parents=True, exist_ok=True)
+        self.faces_dir.mkdir(parents=True, exist_ok=True)
+
+        self._lock = threading.Lock()
+        self._enabled = True
+        self._model_ready = False
+        self._model_error = None
+        self._yunet = None
+        self._sface = None
+        self._haar = None
+
+        self._records: list[dict] = []
+        self._embeddings: list[np.ndarray] = []
+        self._resolved_tracks: set[int] = set()
+        self._track_last_attempt: dict[int, float] = {}
+
+        self._queue: queue.Queue = queue.Queue(maxsize=4)
+        self._stop_event = threading.Event()
+        self._worker: threading.Thread | None = None
+
+        self._load_metadata()
+        self._init_models()
+        self._start_worker()
+
+    def _download_if_missing(self, filename: str, url: str) -> Path:
+        dst = self.models_dir / filename
+        if dst.exists() and dst.stat().st_size > 1024:
+            return dst
+        tmp = dst.with_suffix(".tmp")
+        urllib.request.urlretrieve(url, str(tmp))
+        os.replace(tmp, dst)
+        return dst
+
+    def _init_models(self) -> None:
+        haar_path = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
+        if haar_path.exists():
+            self._haar = cv2.CascadeClassifier(str(haar_path))
+
+        try:
+            yunet_path = self._download_if_missing(YUNET_FILENAME, YUNET_URL)
+            sface_path = self._download_if_missing(SFACE_FILENAME, SFACE_URL)
+            self._yunet = cv2.FaceDetectorYN.create(
+                str(yunet_path), "", (320, 320), MIN_FACE_SCORE, 0.3, 5000
+            )
+            self._sface = cv2.FaceRecognizerSF.create(str(sface_path), "")
+            self._model_ready = True
+            self._model_error = None
+        except Exception as exc:
+            self._model_ready = False
+            self._model_error = (
+                f"Model deteksi wajah (YuNet/SFace) gagal dimuat: {exc}. "
+                "Pastikan koneksi internet tersedia pada startup pertama untuk mengunduh model ONNX."
+            )
+
+    def _load_metadata(self) -> None:
+        if not self.metadata_path.exists():
+            self._write_metadata_unlocked()
+            return
+
+        try:
+            raw = json.loads(self.metadata_path.read_text(encoding="utf-8"))
+            items = raw.get("faces", []) if isinstance(raw, dict) else []
+        except (OSError, json.JSONDecodeError):
+            items = []
+
+        valid_records: list[dict] = []
+        valid_embeddings: list[np.ndarray] = []
+
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            filename = str(item.get("filename", "")).strip()
+            if not filename or not (self.faces_dir / filename).exists():
+                continue
+            emb_raw = item.get("embedding")
+            if not isinstance(emb_raw, list) or len(emb_raw) == 0:
+                continue
+
+            vec = np.asarray(emb_raw, dtype=np.float32)
+            norm = float(np.linalg.norm(vec))
+            if norm <= 1e-8:
+                continue
+            vec = vec / norm
+
+            valid_records.append(
+                {
+                    "id": str(item.get("id") or Path(filename).stem),
+                    "filename": filename,
+                    "image_url": f"/static/captured_faces/{filename}",
+                    "timestamp": str(item.get("timestamp") or ""),
+                    "track_id": item.get("track_id"),
+                    "embedding": vec.tolist(),
+                }
+            )
+            valid_embeddings.append(vec)
+
+        with self._lock:
+            self._records = valid_records
+            self._embeddings = valid_embeddings
+
+    def _write_metadata_unlocked(self) -> None:
+        payload = {"faces": self._records}
+        tmp_path = self.metadata_path.with_suffix(".tmp")
+        tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        os.replace(tmp_path, self.metadata_path)
+
+    def _start_worker(self) -> None:
+        self._stop_event.clear()
+        self._worker = threading.Thread(target=self._worker_loop, daemon=True)
+        self._worker.start()
+
+    def shutdown(self) -> None:
+        self._stop_event.set()
+        try:
+            self._queue.put_nowait(None)
+        except queue.Full:
+            pass
+        if self._worker is not None and self._worker.is_alive():
+            self._worker.join(timeout=2.0)
+
+    def reset_session_tracks(self) -> None:
+        with self._lock:
+            self._resolved_tracks.clear()
+            self._track_last_attempt.clear()
+
+    def set_enabled(self, enabled: bool) -> bool:
+        with self._lock:
+            self._enabled = bool(enabled)
+            return self._enabled
+
+    def is_enabled(self) -> bool:
+        with self._lock:
+            return self._enabled
+
+    def get_status_summary(self) -> dict:
+        with self._lock:
+            return {
+                "enabled": self._enabled,
+                "total_unique": len(self._records),
+                "model_ready": self._model_ready,
+                "model_error": self._model_error,
+            }
+
+    def list_faces(self) -> list[dict]:
+        with self._lock:
+            public = [
+                {
+                    "id": r["id"],
+                    "filename": r["filename"],
+                    "image_url": r["image_url"],
+                    "download_url": f"/api/captured_faces/{r['id']}/download",
+                    "timestamp": r["timestamp"],
+                    "track_id": r["track_id"],
+                }
+                for r in reversed(self._records)
+            ]
+        return public
+
+    def get_face_file(self, face_id: str) -> Path | None:
+        with self._lock:
+            for r in self._records:
+                if r["id"] == face_id:
+                    target = self.faces_dir / r["filename"]
+                    return target if target.exists() else None
+        return None
+
+    def delete_face(self, face_id: str) -> bool:
+        target_file = None
+        with self._lock:
+            idx = next((i for i, r in enumerate(self._records) if r["id"] == face_id), None)
+            if idx is None:
+                return False
+            removed = self._records.pop(idx)
+            self._embeddings.pop(idx)
+            target_file = self.faces_dir / removed["filename"]
+            self._write_metadata_unlocked()
+
+        if target_file is not None:
+            try:
+                target_file.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return True
+
+    def clear_all(self) -> None:
+        with self._lock:
+            self._records.clear()
+            self._embeddings.clear()
+            self._resolved_tracks.clear()
+            self._track_last_attempt.clear()
+            self._write_metadata_unlocked()
+
+        for file_path in self.faces_dir.iterdir():
+            if file_path.is_file() and file_path.suffix.lower() in {".jpg", ".jpeg", ".png"}:
+                try:
+                    file_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    def enqueue_candidates(self, frame_bgr: np.ndarray, tracked_persons: list[tuple[int, list[float]]]) -> None:
+        if not tracked_persons:
+            return
+
+        now = time.perf_counter()
+        pending: list[tuple[int, list[float]]] = []
+        with self._lock:
+            if not self._enabled or not self._model_ready:
+                return
+            for track_id, box in tracked_persons:
+                if track_id in self._resolved_tracks:
+                    continue
+                last_try = self._track_last_attempt.get(track_id, 0.0)
+                if (now - last_try) < TRACK_RETRY_INTERVAL_SEC:
+                    continue
+                self._track_last_attempt[track_id] = now
+                pending.append((track_id, box))
+
+        if not pending:
+            return
+
+        # Drop silently when the worker queue is busy so live video never stalls.
+        try:
+            self._queue.put_nowait((frame_bgr.copy(), pending))
+        except queue.Full:
+            pass
+
+    def _worker_loop(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                item = self._queue.get(timeout=0.5)
+            except queue.Empty:
+                continue
+
+            if item is None:
+                break
+
+            frame_bgr, candidates = item
+            for track_id, box in candidates:
+                if self._stop_event.is_set():
+                    break
+                try:
+                    self._process_candidate(frame_bgr, track_id, box)
+                except Exception:
+                    pass
+
+    def _detect_best_face(self, roi_bgr: np.ndarray):
+        rh, rw = roi_bgr.shape[:2]
+        if rw < MIN_FACE_SIZE or rh < MIN_FACE_SIZE:
+            return None, None
+
+        if self._yunet is not None:
+            self._yunet.setInputSize((rw, rh))
+            _, faces = self._yunet.detect(roi_bgr)
+            if faces is not None and len(faces) > 0:
+                best = max(faces, key=lambda row: float(row[14]))
+                fx, fy, fw, fh = [float(v) for v in best[:4]]
+                score = float(best[14])
+                if score >= MIN_FACE_SCORE and fw >= MIN_FACE_SIZE and fh >= MIN_FACE_SIZE:
+                    return (fx, fy, fw, fh), best
+            return None, None
+
+        if self._haar is not None:
+            gray = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2GRAY)
+            rects = self._haar.detectMultiScale(
+                gray,
+                scaleFactor=1.15,
+                minNeighbors=5,
+                minSize=(MIN_FACE_SIZE, MIN_FACE_SIZE),
+            )
+            if len(rects) > 0:
+                best_rect = max(rects, key=lambda r: int(r[2]) * int(r[3]))
+                fx, fy, fw, fh = [float(v) for v in best_rect]
+                return (fx, fy, fw, fh), None
+        return None, None
+
+    def _extract_embedding(self, roi_bgr: np.ndarray, face_box: tuple[float, float, float, float], yunet_row) -> np.ndarray | None:
+        if self._sface is None:
+            return None
+
+        if yunet_row is not None:
+            aligned = self._sface.alignCrop(roi_bgr, yunet_row)
+        else:
+            fx, fy, fw, fh = [int(round(v)) for v in face_box]
+            rh, rw = roi_bgr.shape[:2]
+            x1 = max(0, fx)
+            y1 = max(0, fy)
+            x2 = min(rw, fx + fw)
+            y2 = min(rh, fy + fh)
+            crop = roi_bgr[y1:y2, x1:x2]
+            if crop.size == 0:
+                return None
+            aligned = cv2.resize(crop, (112, 112), interpolation=cv2.INTER_AREA)
+
+        feat = self._sface.feature(aligned)
+        vec = feat.flatten().astype(np.float32)
+        norm = float(np.linalg.norm(vec))
+        if norm <= 1e-8:
+            return None
+        return vec / norm
+
+    def _process_candidate(self, frame_bgr: np.ndarray, track_id: int, person_box: list[float]) -> None:
+        with self._lock:
+            if not self._enabled or track_id in self._resolved_tracks:
+                return
+
+        img_h, img_w = frame_bgr.shape[:2]
+        px1, py1, px2, py2 = [int(round(v)) for v in person_box]
+        px1 = max(0, min(img_w - 1, px1))
+        py1 = max(0, min(img_h - 1, py1))
+        px2 = max(px1 + 1, min(img_w, px2))
+        py2 = max(py1 + 1, min(img_h, py2))
+
+        bw = px2 - px1
+        bh = py2 - py1
+        if bw < MIN_FACE_SIZE or bh < MIN_FACE_SIZE:
+            return
+
+        # Restrict face search to the upper 58% of the person box with small horizontal margin.
+        margin_x = int(bw * 0.1)
+        roi_x1 = max(0, px1 - margin_x)
+        roi_x2 = min(img_w, px2 + margin_x)
+        roi_y1 = max(0, py1 - int(bh * 0.05))
+        roi_y2 = min(img_h, py1 + int(bh * 0.58))
+
+        roi_bgr = frame_bgr[roi_y1:roi_y2, roi_x1:roi_x2]
+        if roi_bgr.size == 0:
+            return
+
+        face_box, yunet_row = self._detect_best_face(roi_bgr)
+        if face_box is None:
+            return
+
+        fx, fy, fw, fh = face_box
+        gx1 = int(round(roi_x1 + fx))
+        gy1 = int(round(roi_y1 + fy))
+        gw = int(round(fw))
+        gh = int(round(fh))
+
+        face_inner = frame_bgr[max(0, gy1) : min(img_h, gy1 + gh), max(0, gx1) : min(img_w, gx1 + gw)]
+        if face_inner.size == 0:
+            return
+
+        sharpness = float(cv2.Laplacian(cv2.cvtColor(face_inner, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var())
+        if sharpness < MIN_SHARPNESS:
+            return
+
+        embedding = self._extract_embedding(roi_bgr, face_box, yunet_row)
+        if embedding is None:
+            return
+
+        # Expand crop with balanced padding so saved portraits frame the whole head cleanly.
+        pad_x = int(gw * 0.35)
+        pad_top = int(gh * 0.45)
+        pad_bottom = int(gh * 0.30)
+        cx1 = max(0, gx1 - pad_x)
+        cy1 = max(0, gy1 - pad_top)
+        cx2 = min(img_w, gx1 + gw + pad_x)
+        cy2 = min(img_h, gy1 + gh + pad_bottom)
+        portrait = frame_bgr[cy1:cy2, cx1:cx2]
+        if portrait.size == 0:
+            return
+
+        with self._lock:
+            if not self._enabled or track_id in self._resolved_tracks:
+                return
+
+            for existing_vec in self._embeddings:
+                similarity = float(np.dot(embedding, existing_vec))
+                if similarity >= COSINE_SIMILARITY_THRESHOLD:
+                    self._resolved_tracks.add(track_id)
+                    return
+
+            now_dt = datetime.now()
+            face_id = f"face_{now_dt.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
+            filename = f"{face_id}.jpg"
+            out_path = self.faces_dir / filename
+            if not cv2.imwrite(str(out_path), portrait, [int(cv2.IMWRITE_JPEG_QUALITY), 92]):
+                return
+
+            record = {
+                "id": face_id,
+                "filename": filename,
+                "image_url": f"/static/captured_faces/{filename}",
+                "timestamp": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                "track_id": int(track_id),
+                "embedding": embedding.tolist(),
+            }
+            self._records.append(record)
+            self._embeddings.append(embedding)
+            self._resolved_tracks.add(track_id)
+            self._write_metadata_unlocked()
