@@ -9,6 +9,7 @@ import numpy as np
 import streamlit as st
 from ultralytics import YOLO
 
+from face_capture import FaceCaptureManager
 from streamlit_ui import DASHBOARD_CSS, DASHBOARD_HTML, DASHBOARD_JS
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -57,6 +58,11 @@ def load_model_bundle() -> tuple[YOLO | None, list[int], threading.Lock, str | N
         return None, [0], lock, f"Gagal memuat model deteksi: {exc}"
 
 
+@st.cache_resource(max_entries=1)
+def load_face_manager() -> FaceCaptureManager:
+    return FaceCaptureManager(BASE_DIR)
+
+
 def clamp_confidence(value, fallback: float = DEFAULT_CONFIDENCE) -> float:
     try:
         parsed = float(value)
@@ -97,6 +103,72 @@ def detect_persons(
         boxes_xyxy = results[0].boxes.xyxy.cpu().numpy().tolist()
         confidences = [float(c) for c in results[0].boxes.conf.cpu().numpy().tolist()]
     return boxes_xyxy, confidences
+
+
+def reset_yolo_tracker(model: YOLO | None, model_lock: threading.Lock) -> None:
+    if model is None:
+        return
+    with model_lock:
+        predictor = getattr(model, "predictor", None)
+        trackers = getattr(predictor, "trackers", None) if predictor is not None else None
+        if trackers:
+            for tracker in trackers:
+                if hasattr(tracker, "reset"):
+                    tracker.reset()
+
+
+def track_persons(
+    frame_bgr: np.ndarray,
+    model: YOLO,
+    person_ids: list[int],
+    model_lock: threading.Lock,
+    conf: float,
+) -> tuple[list[list[float]], list[float], list[int | None]]:
+    with model_lock:
+        results = model.track(
+            source=frame_bgr,
+            conf=conf,
+            classes=person_ids,
+            persist=True,
+            tracker="bytetrack.yaml",
+            verbose=False,
+        )
+
+    boxes_xyxy: list[list[float]] = []
+    confidences: list[float] = []
+    track_ids: list[int | None] = []
+    if results and results[0].boxes is not None and len(results[0].boxes) > 0:
+        boxes_obj = results[0].boxes
+        boxes_xyxy = boxes_obj.xyxy.cpu().numpy().tolist()
+        confidences = [float(c) for c in boxes_obj.conf.cpu().numpy().tolist()]
+        if boxes_obj.id is not None:
+            track_ids = [int(i) for i in boxes_obj.id.cpu().numpy().tolist()]
+        else:
+            track_ids = [None] * len(boxes_xyxy)
+    return boxes_xyxy, confidences, track_ids
+
+
+def serialize_captured_faces(manager: FaceCaptureManager) -> list[dict]:
+    items = manager.list_faces()
+    payload: list[dict] = []
+    for item in items:
+        file_path = manager.get_face_file(item["id"])
+        if file_path is None:
+            continue
+        try:
+            encoded = base64.b64encode(file_path.read_bytes()).decode("ascii")
+        except OSError:
+            continue
+        payload.append(
+            {
+                "id": item["id"],
+                "filename": item["filename"],
+                "timestamp": item["timestamp"],
+                "track_id": item["track_id"],
+                "image_data_url": f"data:image/jpeg;base64,{encoded}",
+            }
+        )
+    return payload
 
 
 def draw_upload_overlay(
@@ -171,10 +243,13 @@ def init_state() -> None:
     st.session_state.setdefault("last_tick", 0.0)
     st.session_state.setdefault("last_frame_res", None)
     st.session_state.setdefault("last_upload_res", None)
+    st.session_state.setdefault("sent_faces_sig", None)
+    st.session_state.setdefault("faces_version", 0)
 
 
 init_state()
 model, person_ids, model_lock, model_error = load_model_bundle()
+face_manager = load_face_manager()
 
 
 def handle_frame_req() -> None:
@@ -208,8 +283,14 @@ def handle_frame_req() -> None:
         return
 
     conf = clamp_confidence(req.get("confidence"), DEFAULT_CONFIDENCE)
-    boxes, confs = detect_persons(frame_bgr, model, person_ids, model_lock, conf)
+    boxes, confs, track_ids = track_persons(frame_bgr, model, person_ids, model_lock, conf)
     count = len(boxes)
+
+    tracked_candidates = [
+        (tid, box) for box, tid in zip(boxes, track_ids) if tid is not None
+    ]
+    if tracked_candidates:
+        face_manager.enqueue_candidates(frame_bgr, tracked_candidates)
 
     now = time.perf_counter()
     prev_tick = st.session_state["last_tick"]
@@ -231,8 +312,9 @@ def handle_frame_req() -> None:
             "x2": round(box[2], 1),
             "y2": round(box[3], 1),
             "conf": round(score, 3),
+            "track_id": tid,
         }
-        for box, score in zip(boxes, confs)
+        for box, score, tid in zip(boxes, confs, track_ids)
     ]
 
     st.session_state["last_frame_res"] = {
@@ -316,9 +398,35 @@ def handle_action_req() -> None:
     if action_type == "stop":
         st.session_state["fps"] = 0.0
         st.session_state["last_tick"] = 0.0
+        reset_yolo_tracker(model, model_lock)
+        face_manager.reset_session_tracks()
     elif action_type == "reset_peak":
         st.session_state["peak_count"] = 0
+    elif action_type == "toggle_capture":
+        if "enabled" in req:
+            face_manager.set_enabled(bool(req["enabled"]))
+        else:
+            face_manager.set_enabled(not face_manager.is_enabled())
+    elif action_type == "delete_face":
+        face_id = str(req.get("face_id") or "")
+        if face_id:
+            face_manager.delete_face(face_id)
+            st.session_state["sent_faces_sig"] = None
+    elif action_type == "clear_faces":
+        face_manager.clear_all()
+        st.session_state["sent_faces_sig"] = None
+    elif action_type == "refresh_faces":
+        st.session_state["sent_faces_sig"] = None
 
+
+face_summary = face_manager.get_status_summary()
+current_sig = tuple(item["id"] for item in face_manager.list_faces())
+if st.session_state["sent_faces_sig"] != current_sig:
+    st.session_state["sent_faces_sig"] = current_sig
+    st.session_state["faces_version"] += 1
+    captured_faces_payload = serialize_captured_faces(face_manager)
+else:
+    captured_faces_payload = None
 
 _SMART_CCTV_UI(
     key=COMPONENT_KEY,
@@ -326,6 +434,11 @@ _SMART_CCTV_UI(
     data={
         "model_loaded": model is not None,
         "model_error": model_error,
+        "auto_capture_enabled": face_summary["enabled"],
+        "face_model_ready": face_summary["model_ready"],
+        "face_model_error": face_summary["model_error"],
+        "faces_version": st.session_state["faces_version"],
+        "captured_faces": captured_faces_payload,
         "frame_res": st.session_state["last_frame_res"],
         "upload_res": st.session_state["last_upload_res"],
     },

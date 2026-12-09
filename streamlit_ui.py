@@ -122,7 +122,7 @@ select:disabled {
   border-radius: 8px;
   padding: 4px;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
 
@@ -130,17 +130,229 @@ select:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
+  gap: 0.45rem;
   min-height: 44px;
-  padding: 0.5rem 1rem;
+  padding: 0.5rem 0.65rem;
   border-radius: 6px;
   border: 1px solid transparent;
   background-color: transparent;
   color: #bcc5d3;
   font-family: inherit;
-  font-size: 0.9375rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.tab-count-badge {
+  border-radius: 4px;
+  background-color: #1b212c;
+  padding: 0.1rem 0.4rem;
+  font-size: 0.7rem;
+  color: #34d399;
+}
+
+.toggle-switch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  min-height: 44px;
+  padding: 0.375rem 0.625rem;
+  border-radius: 6px;
+  border: 1px solid #6e7b8f;
+  background-color: #1b212c;
+  color: #f4f6fa;
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.toggle-switch:hover:not(:disabled) {
+  border-color: #9aa5b4;
+}
+
+.toggle-switch[aria-checked="true"] {
+  border-color: #10b981;
+  background-color: #064e3b;
+  color: #ecfdf5;
+}
+
+.toggle-track {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 9999px;
+  background-color: #31394a;
+  border: 1px solid #6e7b8f;
+  flex-shrink: 0;
+}
+
+.toggle-switch[aria-checked="true"] .toggle-track {
+  background-color: #10b981;
+  border-color: #10b981;
+}
+
+.toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background-color: #f4f6fa;
+  transition: transform 120ms ease;
+}
+
+.toggle-switch[aria-checked="true"] .toggle-thumb {
+  transform: translateX(16px);
+  background-color: #052e16;
+}
+
+.unique-faces-well {
+  margin-top: 0.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem;
+}
+
+.unique-faces-val {
+  margin: 0.15rem 0 0;
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: #34d399;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-top: 1px solid #262d3b;
+  padding-top: 0.85rem;
+}
+
+.gallery-head-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.gallery-head-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.gallery-count-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-radius: 6px;
+  border: 1px solid #10b981;
+  background-color: #064e3b;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #ecfdf5;
+}
+
+.gallery-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.face-card {
+  background-color: #0d1016;
+  border: 1px solid #262d3b;
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.face-img-wrap {
+  aspect-ratio: 1 / 1;
+  width: 100%;
+  overflow: hidden;
+  background-color: #07090d;
+}
+
+.face-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.face-card-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.75rem;
+}
+
+.face-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+}
+
+.face-id-tag {
+  border-radius: 4px;
+  border: 1px solid #262d3b;
+  background-color: #13171f;
+  padding: 0.15rem 0.45rem;
+  font-weight: 600;
+  color: #34d399;
+  flex-shrink: 0;
+}
+
+.face-time {
+  color: #bcc5d3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.face-card-actions {
+  margin-top: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.confirm-dialog {
+  max-width: 420px;
+  width: calc(100% - 2rem);
+  padding: 0;
+  border: 1px solid #ef4444;
+  border-radius: 8px;
+  background-color: #13171f;
+  color: #f4f6fa;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7);
+}
+
+.confirm-dialog::backdrop {
+  background-color: rgba(5, 7, 10, 0.78);
+}
+
+.dialog-body {
+  padding: 1.25rem;
+}
+
+.dialog-actions {
+  margin-top: 1.25rem;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 0.625rem;
 }
 
 .mode-tab:hover {
@@ -908,6 +1120,21 @@ select.control-input option {
   .mode-switcher {
     display: inline-flex;
   }
+  .mode-tab {
+    padding: 0.5rem 1rem;
+    font-size: 0.9375rem;
+  }
+  .gallery-head-actions {
+    flex-direction: row;
+    align-items: center;
+  }
+  .gallery-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dialog-actions {
+    flex-direction: row;
+    justify-content: flex-end;
+  }
   .mobile-only {
     display: none;
   }
@@ -961,6 +1188,9 @@ select.control-input option {
   .upload-grid {
     grid-template-columns: 360px minmax(0, 1fr);
   }
+  .gallery-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1003,6 +1233,14 @@ DASHBOARD_HTML = """
                 <path d="M11 6.5l3.5-2v7L11 9.5" />
               </svg>
               <span>Live CCTV</span>
+            </button>
+            <button type="button" id="tab-gallery" role="tab" aria-selected="false" aria-controls="panel-gallery" tabindex="-1" class="mode-tab">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                <circle cx="8" cy="6" r="2.75" />
+                <path d="M3.2 13.5c.8-2.3 2.5-3.5 4.8-3.5s4 1.2 4.8 3.5" />
+              </svg>
+              <span>Galeri Wajah</span>
+              <span id="tab-gallery-count" class="tab-count-badge font-telemetry">0</span>
             </button>
             <button type="button" id="tab-upload" role="tab" aria-selected="false" aria-controls="panel-upload" tabindex="-1" class="mode-tab">
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
@@ -1152,6 +1390,14 @@ DASHBOARD_HTML = """
               </div>
             </div>
           </dl>
+
+          <div class="instrument-well unique-faces-well">
+            <div>
+              <span class="label-muted">Wajah Unik Tertangkap</span>
+              <p id="stat-unique-faces" class="unique-faces-val font-telemetry">0</p>
+            </div>
+            <button type="button" id="open-gallery-quick-btn" class="btn-base btn-secondary btn-compact">Lihat Galeri</button>
+          </div>
         </div>
 
         <div class="panel-console panel-pad">
@@ -1186,9 +1432,59 @@ DASHBOARD_HTML = """
                 <span>0.90</span>
               </div>
             </div>
+
+            <div class="toggle-row">
+              <div>
+                <span id="auto-capture-label" class="label-sm" style="display:block;">Auto-Capture Wajah</span>
+                <span class="label-muted">Anti-duplikat lokal</span>
+              </div>
+              <button type="button" id="auto-capture-switch" role="switch" aria-checked="true" aria-labelledby="auto-capture-label" class="toggle-switch">
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                <span id="auto-capture-state-text" class="font-telemetry">ON</span>
+              </button>
+            </div>
           </div>
         </div>
       </aside>
+    </section>
+
+    <section id="panel-gallery" role="tabpanel" aria-labelledby="tab-gallery" hidden class="hidden">
+      <div class="upload-header-row">
+        <div class="gallery-head-left">
+          <h2 class="upload-page-title">Galeri Wajah Tertangkap</h2>
+          <span class="gallery-count-pill font-telemetry">
+            Total Wajah Unik: <span id="gallery-total-badge">0</span>
+          </span>
+        </div>
+        <div class="gallery-head-actions">
+          <button type="button" id="gallery-capture-switch" role="switch" aria-checked="true" aria-label="Aktifkan atau nonaktifkan Auto-Capture Wajah" class="toggle-switch">
+            <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+            <span>Auto-Capture: <strong id="gallery-capture-state-text" class="font-telemetry">ON</strong></span>
+          </button>
+          <button type="button" id="reset-all-faces-btn" class="btn-base btn-danger" disabled>Reset Semua Data</button>
+          <button type="button" id="gallery-back-to-live-btn" class="btn-base btn-secondary">Kembali ke Live CCTV</button>
+        </div>
+      </div>
+
+      <div id="face-model-error-banner" role="alert" class="model-error-banner hidden">
+        <strong>Detektor wajah belum siap:</strong>
+        <span id="face-model-error-text"></span>
+      </div>
+
+      <div class="panel-console panel-pad">
+        <div id="gallery-empty-state" class="cctv-frame result-frame">
+          <span class="reticle-corner reticle-tl" aria-hidden="true"></span>
+          <span class="reticle-corner reticle-tr" aria-hidden="true"></span>
+          <span class="reticle-corner reticle-bl" aria-hidden="true"></span>
+          <span class="reticle-corner reticle-br" aria-hidden="true"></span>
+          <div class="state-center" style="min-height:260px;">
+            <p class="state-title">Belum ada wajah tertangkap</p>
+            <p class="state-desc">Aktifkan Auto-Capture Wajah pada mode Live CCTV lalu tekan Mulai Kamera.</p>
+          </div>
+        </div>
+
+        <div id="gallery-grid" class="gallery-grid hidden"></div>
+      </div>
     </section>
 
     <section id="panel-upload" role="tabpanel" aria-labelledby="tab-upload" hidden class="hidden">
@@ -1308,6 +1604,19 @@ DASHBOARD_HTML = """
     </section>
   </main>
 
+  <dialog id="confirm-reset-dialog" class="confirm-dialog" aria-labelledby="confirm-reset-title">
+    <div class="dialog-body">
+      <h2 id="confirm-reset-title" class="state-title">Reset Semua Data Wajah?</h2>
+      <p class="state-desc" style="margin-top:0.5rem;">
+        Tindakan ini menghapus seluruh foto wajah yang tertangkap, mereset ingatan anti-duplikat, dan membersihkan cache browser.
+      </p>
+      <div class="dialog-actions">
+        <button type="button" id="cancel-reset-dialog-btn" class="btn-base btn-secondary">Batal</button>
+        <button type="button" id="confirm-reset-dialog-btn" class="btn-base btn-danger">Hapus Semua</button>
+      </div>
+    </div>
+  </dialog>
+
   <footer class="app-footer">
     <div class="footer-inner">SmartCCTV Counter</div>
   </footer>
@@ -1330,6 +1639,9 @@ export default function (component) {
       facing: "auto",
       capacityLimit: 10,
       confidence: 0.75,
+      autoCaptureEnabled: true,
+      capturedFaces: [],
+      lastFacesVersion: -1,
       selectedFile: null,
       selectedThumbUrl: null,
       isUploading: false,
@@ -1461,7 +1773,10 @@ function drawOverlayLoop(ctx, q) {
       c.strokeStyle = "#10b981";
       c.strokeRect(x1, y1, w, h);
 
-      const label = `person ${Number(det.conf).toFixed(2)}`;
+      const label =
+        det.track_id !== null && det.track_id !== undefined
+          ? `ID:${det.track_id} person ${Number(det.conf).toFixed(2)}`
+          : `person ${Number(det.conf).toFixed(2)}`;
       const tw = c.measureText(label).width;
       const bh = fontSize + 8;
       const ly = Math.max(0, y1 - bh);
@@ -1629,18 +1944,131 @@ function updateFacingLabels(ctx, q) {
 }
 
 function activateTab(q, target) {
-  const isLive = target === "live";
-  const tabLive = q("#tab-live");
-  const tabUpload = q("#tab-upload");
-  tabLive.setAttribute("aria-selected", String(isLive));
-  tabLive.tabIndex = isLive ? 0 : -1;
-  tabUpload.setAttribute("aria-selected", String(!isLive));
-  tabUpload.tabIndex = isLive ? -1 : 0;
+  const entries = [
+    { key: "live", tab: q("#tab-live"), panel: q("#panel-live") },
+    { key: "gallery", tab: q("#tab-gallery"), panel: q("#panel-gallery") },
+    { key: "upload", tab: q("#tab-upload"), panel: q("#panel-upload") },
+  ];
+  entries.forEach(({ key, tab, panel }) => {
+    const active = key === target;
+    tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1;
+    panel.hidden = !active;
+    panel.classList.toggle("hidden", !active);
+  });
+}
 
-  q("#panel-live").hidden = !isLive;
-  q("#panel-live").classList.toggle("hidden", !isLive);
-  q("#panel-upload").hidden = isLive;
-  q("#panel-upload").classList.toggle("hidden", isLive);
+function safeReadStorage(key, fallback) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw === null ? fallback : JSON.parse(raw);
+  } catch (_err) {
+    return fallback;
+  }
+}
+
+function safeWriteStorage(key, val) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(val));
+  } catch (_err) {
+    // Ignore storage quota or private mode errors.
+  }
+}
+
+function syncAutoCaptureUI(ctx, q, enabled, persistLocal = true) {
+  ctx.autoCaptureEnabled = Boolean(enabled);
+  const txt = ctx.autoCaptureEnabled ? "ON" : "OFF";
+  q("#auto-capture-switch").setAttribute("aria-checked", String(ctx.autoCaptureEnabled));
+  q("#auto-capture-state-text").textContent = txt;
+  q("#gallery-capture-switch").setAttribute("aria-checked", String(ctx.autoCaptureEnabled));
+  q("#gallery-capture-state-text").textContent = txt;
+  if (persistLocal) {
+    safeWriteStorage("smartcctv_auto_capture_enabled", ctx.autoCaptureEnabled);
+  }
+}
+
+function renderGallery(ctx, q, faces) {
+  ctx.capturedFaces = Array.isArray(faces) ? faces : [];
+  const total = ctx.capturedFaces.length;
+  q("#tab-gallery-count").textContent = String(total);
+  q("#stat-unique-faces").textContent = String(total);
+  q("#gallery-total-badge").textContent = String(total);
+  q("#reset-all-faces-btn").disabled = total === 0;
+
+  const grid = q("#gallery-grid");
+  const empty = q("#gallery-empty-state");
+  grid.innerHTML = "";
+
+  if (total === 0) {
+    grid.classList.add("hidden");
+    empty.classList.remove("hidden");
+    return;
+  }
+
+  empty.classList.add("hidden");
+  grid.classList.remove("hidden");
+
+  const frag = document.createDocumentFragment();
+  ctx.capturedFaces.forEach((face) => {
+    const card = document.createElement("article");
+    card.className = "face-card";
+
+    const imgWrap = document.createElement("div");
+    imgWrap.className = "face-img-wrap";
+    const img = document.createElement("img");
+    img.src = face.image_data_url || "";
+    img.width = 240;
+    img.height = 240;
+    img.loading = "lazy";
+    img.alt = `Wajah tertangkap ID ${face.track_id ?? "-"} pada ${face.timestamp || ""}`;
+    img.className = "face-img";
+    imgWrap.appendChild(img);
+
+    const body = document.createElement("div");
+    body.className = "face-card-body";
+
+    const meta = document.createElement("div");
+    meta.className = "face-meta-row";
+    const idTag = document.createElement("span");
+    idTag.className = "face-id-tag font-telemetry";
+    idTag.textContent = face.track_id !== null && face.track_id !== undefined ? `ID #${face.track_id}` : "Wajah";
+    const timeEl = document.createElement("span");
+    timeEl.className = "face-time font-telemetry";
+    timeEl.textContent = face.timestamp || "-";
+    meta.appendChild(idTag);
+    meta.appendChild(timeEl);
+
+    const actions = document.createElement("div");
+    actions.className = "face-card-actions";
+
+    const dl = document.createElement("a");
+    dl.href = face.image_data_url || "#";
+    dl.setAttribute("download", face.filename || "wajah.jpg");
+    dl.className = "btn-base btn-secondary btn-compact";
+    dl.textContent = "Unduh";
+
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn-base btn-danger btn-compact";
+    del.textContent = "Hapus";
+    del.onclick = () => {
+      del.disabled = true;
+      const nextFaces = ctx.capturedFaces.filter((item) => item.id !== face.id);
+      safeWriteStorage("smartcctv_captured_faces", nextFaces);
+      renderGallery(ctx, q, nextFaces);
+      ctx.setTrigger("action_req", { id: `del_${Date.now()}`, type: "delete_face", face_id: face.id });
+    };
+
+    actions.appendChild(dl);
+    actions.appendChild(del);
+    body.appendChild(meta);
+    body.appendChild(actions);
+    card.appendChild(imgWrap);
+    card.appendChild(body);
+    frag.appendChild(card);
+  });
+
+  grid.appendChild(frag);
 }
 
 function fileToResizedDataUrl(file) {
@@ -1680,22 +2108,80 @@ function setupOnce(parentElement, ctx, q) {
   ctx.clockTimer = setInterval(updateClock, 1000);
 
   q("#tab-live").onclick = () => activateTab(q, "live");
+  q("#tab-gallery").onclick = () => {
+    activateTab(q, "gallery");
+    ctx.setTrigger("action_req", { id: `ref_${Date.now()}`, type: "refresh_faces" });
+  };
   q("#tab-upload").onclick = () => activateTab(q, "upload");
   q("#back-to-live-btn").onclick = () => {
     activateTab(q, "live");
     q("#tab-live").focus();
   };
+  q("#gallery-back-to-live-btn").onclick = () => {
+    activateTab(q, "live");
+    q("#tab-live").focus();
+  };
+  q("#open-gallery-quick-btn").onclick = () => {
+    activateTab(q, "gallery");
+    q("#tab-gallery").focus();
+    ctx.setTrigger("action_req", { id: `ref_${Date.now()}`, type: "refresh_faces" });
+  };
 
-  [q("#tab-live"), q("#tab-upload")].forEach((tab, idx, arr) => {
-    tab.onkeydown = (e) => {
-      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+  const tabItems = [
+    { key: "live", el: q("#tab-live") },
+    { key: "gallery", el: q("#tab-gallery") },
+    { key: "upload", el: q("#tab-upload") },
+  ];
+  tabItems.forEach(({ el }, idx) => {
+    el.onkeydown = (e) => {
+      if (e.key === "ArrowRight") {
         e.preventDefault();
-        const next = (idx + 1) % arr.length;
-        arr[next].focus();
-        activateTab(q, next === 0 ? "live" : "upload");
+        const next = tabItems[(idx + 1) % tabItems.length];
+        next.el.focus();
+        activateTab(q, next.key);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        const prev = tabItems[(idx - 1 + tabItems.length) % tabItems.length];
+        prev.el.focus();
+        activateTab(q, prev.key);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        tabItems[0].el.focus();
+        activateTab(q, tabItems[0].key);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        tabItems[tabItems.length - 1].el.focus();
+        activateTab(q, tabItems[tabItems.length - 1].key);
       }
     };
   });
+
+  const handleToggleCapture = (explicitVal = null) => {
+    const nextVal = explicitVal === null ? !ctx.autoCaptureEnabled : Boolean(explicitVal);
+    syncAutoCaptureUI(ctx, q, nextVal, true);
+    ctx.setTrigger("action_req", { id: `tog_${Date.now()}`, type: "toggle_capture", enabled: nextVal });
+  };
+  q("#auto-capture-switch").onclick = () => handleToggleCapture();
+  q("#gallery-capture-switch").onclick = () => handleToggleCapture();
+
+  const dialog = q("#confirm-reset-dialog");
+  const clearAllFaces = () => {
+    try { window.localStorage.removeItem("smartcctv_captured_faces"); } catch (_err) {}
+    renderGallery(ctx, q, []);
+    if (dialog && dialog.open) dialog.close();
+    ctx.setTrigger("action_req", { id: `clr_${Date.now()}`, type: "clear_faces" });
+  };
+  q("#reset-all-faces-btn").onclick = () => {
+    if (dialog && typeof dialog.showModal === "function") {
+      dialog.showModal();
+    } else if (window.confirm("Hapus semua data wajah dan reset anti-duplikat?")) {
+      clearAllFaces();
+    }
+  };
+  q("#cancel-reset-dialog-btn").onclick = () => {
+    if (dialog && dialog.open) dialog.close();
+  };
+  q("#confirm-reset-dialog-btn").onclick = clearAllFaces;
 
   q("#start-camera-btn").onclick = () => startCamera(ctx, q);
   q("#retry-camera-btn").onclick = () => startCamera(ctx, q);
@@ -1891,6 +2377,15 @@ function setupOnce(parentElement, ctx, q) {
 
   updateFacingLabels(ctx, q);
   syncConfidence(0.75);
+  const cachedFaces = safeReadStorage("smartcctv_captured_faces", null);
+  if (Array.isArray(cachedFaces) && cachedFaces.length > 0) {
+    renderGallery(ctx, q, cachedFaces);
+  }
+  const savedCap = safeReadStorage("smartcctv_auto_capture_enabled", null);
+  if (typeof savedCap === "boolean") {
+    syncAutoCaptureUI(ctx, q, savedCap, false);
+    ctx.setTrigger("action_req", { id: `init_tog_${Date.now()}`, type: "toggle_capture", enabled: savedCap });
+  }
   activateTab(q, "live");
 }
 
@@ -1907,6 +2402,24 @@ function applyServerData(ctx, data, q) {
   if (!ctx.isConnecting) {
     q("#start-camera-btn").disabled = !ctx.modelLoaded || ctx.isLive;
     q("#flip-camera-btn").disabled = !ctx.modelLoaded;
+  }
+
+  const faceErrBanner = q("#face-model-error-banner");
+  if (data.face_model_ready === false && data.face_model_error) {
+    faceErrBanner.classList.remove("hidden");
+    q("#face-model-error-text").textContent = data.face_model_error;
+  } else {
+    faceErrBanner.classList.add("hidden");
+  }
+
+  if (typeof data.auto_capture_enabled === "boolean") {
+    syncAutoCaptureUI(ctx, q, data.auto_capture_enabled, false);
+  }
+  if (typeof data.faces_version === "number" && data.faces_version !== ctx.lastFacesVersion) {
+    ctx.lastFacesVersion = data.faces_version;
+    const serverFaces = Array.isArray(data.captured_faces) ? data.captured_faces : [];
+    safeWriteStorage("smartcctv_captured_faces", serverFaces);
+    renderGallery(ctx, q, serverFaces);
   }
 
   const frameRes = data.frame_res;
