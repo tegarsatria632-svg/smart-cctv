@@ -44,9 +44,7 @@
 
   const els = {
     tabLive: document.getElementById("tab-live"),
-    tabGallery: document.getElementById("tab-gallery"),
     tabUpload: document.getElementById("tab-upload"),
-    tabGalleryCount: document.getElementById("tab-gallery-count"),
     panelLive: document.getElementById("panel-live"),
     panelGallery: document.getElementById("panel-gallery"),
     panelUpload: document.getElementById("panel-upload"),
@@ -160,23 +158,31 @@
   }
 
   function activateTab(target) {
-    const entries = [
-      { key: "live", tab: els.tabLive, panel: els.panelLive },
-      { key: "gallery", tab: els.tabGallery, panel: els.panelGallery },
-      { key: "upload", tab: els.tabUpload, panel: els.panelUpload },
-    ];
-    entries.forEach(({ key, tab, panel }) => {
-      const active = key === target;
-      if (tab) {
-        tab.setAttribute("aria-selected", String(active));
-        tab.tabIndex = active ? 0 : -1;
-      }
-      if (panel) {
-        panel.hidden = !active;
-        panel.classList.toggle("hidden", !active);
-      }
-    });
-    if (target === "gallery") {
+    const isLive = target === "live";
+    const isGallery = target === "gallery";
+    const isUpload = target === "upload";
+
+    if (els.tabLive) {
+      els.tabLive.setAttribute("aria-selected", String(isLive || isGallery));
+      els.tabLive.tabIndex = isUpload ? -1 : 0;
+    }
+    if (els.tabUpload) {
+      els.tabUpload.setAttribute("aria-selected", String(isUpload));
+      els.tabUpload.tabIndex = isUpload ? 0 : -1;
+    }
+    if (els.panelLive) {
+      els.panelLive.hidden = !isLive;
+      els.panelLive.classList.toggle("hidden", !isLive);
+    }
+    if (els.panelGallery) {
+      els.panelGallery.hidden = !isGallery;
+      els.panelGallery.classList.toggle("hidden", !isGallery);
+    }
+    if (els.panelUpload) {
+      els.panelUpload.hidden = !isUpload;
+      els.panelUpload.classList.toggle("hidden", !isUpload);
+    }
+    if (isGallery) {
       fetchCapturedFaces(false);
     }
   }
@@ -184,12 +190,10 @@
   function setupTabs() {
     const tabOrder = [
       { key: "live", el: els.tabLive },
-      { key: "gallery", el: els.tabGallery },
       { key: "upload", el: els.tabUpload },
     ].filter((item) => Boolean(item.el));
 
     bind(els.tabLive, "click", () => activateTab("live"));
-    bind(els.tabGallery, "click", () => activateTab("gallery"));
     bind(els.tabUpload, "click", () => activateTab("upload"));
     bind(els.backToLiveBtn, "click", () => {
       activateTab("live");
@@ -197,25 +201,20 @@
     });
     bind(els.galleryBackToLiveBtn, "click", () => {
       activateTab("live");
-      if (els.tabLive) els.tabLive.focus();
+      if (els.openGalleryQuickBtn) els.openGalleryQuickBtn.focus();
     });
     bind(els.openGalleryQuickBtn, "click", () => {
       activateTab("gallery");
-      if (els.tabGallery) els.tabGallery.focus();
+      if (els.galleryBackToLiveBtn) els.galleryBackToLiveBtn.focus();
     });
 
     tabOrder.forEach(({ el }, index) => {
       el.addEventListener("keydown", (event) => {
-        if (event.key === "ArrowRight") {
+        if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
           event.preventDefault();
           const next = tabOrder[(index + 1) % tabOrder.length];
           next.el.focus();
           activateTab(next.key);
-        } else if (event.key === "ArrowLeft") {
-          event.preventDefault();
-          const prev = tabOrder[(index - 1 + tabOrder.length) % tabOrder.length];
-          prev.el.focus();
-          activateTab(prev.key);
         } else if (event.key === "Home") {
           event.preventDefault();
           tabOrder[0].el.focus();
@@ -924,7 +923,6 @@
 
   function updateFaceCountDisplays(count) {
     const safeCount = Math.max(0, Number(count) || 0);
-    if (els.tabGalleryCount) els.tabGalleryCount.textContent = String(safeCount);
     if (els.statUniqueFaces) els.statUniqueFaces.textContent = String(safeCount);
     if (els.galleryTotalBadge) els.galleryTotalBadge.textContent = String(safeCount);
     if (els.resetAllFacesBtn) els.resetAllFacesBtn.disabled = safeCount === 0;

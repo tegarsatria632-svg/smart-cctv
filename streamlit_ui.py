@@ -122,7 +122,7 @@ select:disabled {
   border-radius: 8px;
   padding: 4px;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 
@@ -130,15 +130,15 @@ select:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.45rem;
+  gap: 0.5rem;
   min-height: 44px;
-  padding: 0.5rem 0.65rem;
+  padding: 0.5rem 1rem;
   border-radius: 6px;
   border: 1px solid transparent;
   background-color: transparent;
   color: #bcc5d3;
   font-family: inherit;
-  font-size: 0.8125rem;
+  font-size: 0.9375rem;
   font-weight: 600;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
@@ -1234,14 +1234,6 @@ DASHBOARD_HTML = """
               </svg>
               <span>Live CCTV</span>
             </button>
-            <button type="button" id="tab-gallery" role="tab" aria-selected="false" aria-controls="panel-gallery" tabindex="-1" class="mode-tab">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                <circle cx="8" cy="6" r="2.75" />
-                <path d="M3.2 13.5c.8-2.3 2.5-3.5 4.8-3.5s4 1.2 4.8 3.5" />
-              </svg>
-              <span>Galeri Wajah</span>
-              <span id="tab-gallery-count" class="tab-count-badge font-telemetry">0</span>
-            </button>
             <button type="button" id="tab-upload" role="tab" aria-selected="false" aria-controls="panel-upload" tabindex="-1" class="mode-tab">
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
                 <path d="M8 10.5V2.5M5 5.5L8 2.5l3 3" />
@@ -1448,7 +1440,7 @@ DASHBOARD_HTML = """
       </aside>
     </section>
 
-    <section id="panel-gallery" role="tabpanel" aria-labelledby="tab-gallery" hidden class="hidden">
+    <section id="panel-gallery" aria-label="Galeri Wajah Tertangkap" hidden class="hidden">
       <div class="upload-header-row">
         <div class="gallery-head-left">
           <h2 class="upload-page-title">Galeri Wajah Tertangkap</h2>
@@ -1649,8 +1641,8 @@ export default function (component) {
 
       stream: null,
       detections: [],
-      detFrameW: 384,
-      detFrameH: 216,
+      detFrameW: 512,
+      detFrameH: 288,
       inFlightFrameId: null,
       inFlightSince: 0,
       frameCounter: 0,
@@ -1813,14 +1805,14 @@ function sendNextFrame(ctx, q) {
     return;
   }
 
-  const targetW = Math.min(384, video.videoWidth);
+  const targetW = Math.min(512, video.videoWidth);
   const targetH = Math.max(1, Math.round((video.videoHeight / video.videoWidth) * targetW));
   ctx.captureCanvas.width = targetW;
   ctx.captureCanvas.height = targetH;
   const c = ctx.captureCanvas.getContext("2d");
   c.drawImage(video, 0, 0, targetW, targetH);
 
-  const dataUrl = ctx.captureCanvas.toDataURL("image/jpeg", 0.62);
+  const dataUrl = ctx.captureCanvas.toDataURL("image/jpeg", 0.68);
   ctx.frameCounter += 1;
   const reqId = `f_${Date.now()}_${ctx.frameCounter}`;
   ctx.inFlightFrameId = reqId;
@@ -1960,20 +1952,25 @@ function updateFacingLabels(ctx, q) {
 
 function activateTab(ctx, q, target) {
   ctx.activeTab = target;
-  const entries = [
-    { key: "live", tab: q("#tab-live"), panel: q("#panel-live") },
-    { key: "gallery", tab: q("#tab-gallery"), panel: q("#panel-gallery") },
-    { key: "upload", tab: q("#tab-upload"), panel: q("#panel-upload") },
-  ];
-  entries.forEach(({ key, tab, panel }) => {
-    const active = key === target;
-    tab.setAttribute("aria-selected", String(active));
-    tab.tabIndex = active ? 0 : -1;
-    panel.hidden = !active;
-    panel.classList.toggle("hidden", !active);
-  });
+  const isLive = target === "live";
+  const isGallery = target === "gallery";
+  const isUpload = target === "upload";
 
-  if (target === "live" && ctx.isLive) {
+  const tabLive = q("#tab-live");
+  const tabUpload = q("#tab-upload");
+  tabLive.setAttribute("aria-selected", String(isLive || isGallery));
+  tabLive.tabIndex = isUpload ? -1 : 0;
+  tabUpload.setAttribute("aria-selected", String(isUpload));
+  tabUpload.tabIndex = isUpload ? 0 : -1;
+
+  q("#panel-live").hidden = !isLive;
+  q("#panel-live").classList.toggle("hidden", !isLive);
+  q("#panel-gallery").hidden = !isGallery;
+  q("#panel-gallery").classList.toggle("hidden", !isGallery);
+  q("#panel-upload").hidden = !isUpload;
+  q("#panel-upload").classList.toggle("hidden", !isUpload);
+
+  if (isLive && ctx.isLive) {
     drawOverlayOnce(ctx, q);
     if (ctx.frameTimer) clearTimeout(ctx.frameTimer);
     ctx.frameTimer = setTimeout(() => sendNextFrame(ctx, q), 120);
@@ -2015,7 +2012,6 @@ function syncAutoCaptureUI(ctx, q, enabled, persistLocal = true) {
 function renderGallery(ctx, q, faces) {
   ctx.capturedFaces = Array.isArray(faces) ? faces : [];
   const total = ctx.capturedFaces.length;
-  q("#tab-gallery-count").textContent = String(total);
   q("#stat-unique-faces").textContent = String(total);
   q("#gallery-total-badge").textContent = String(total);
   q("#reset-all-faces-btn").disabled = total === 0;
@@ -2136,10 +2132,6 @@ function setupOnce(parentElement, ctx, q) {
   ctx.clockTimer = setInterval(updateClock, 1000);
 
   q("#tab-live").onclick = () => activateTab(ctx, q, "live");
-  q("#tab-gallery").onclick = () => {
-    activateTab(ctx, q, "gallery");
-    ctx.setTrigger("action_req", { id: `ref_${Date.now()}`, type: "refresh_faces" });
-  };
   q("#tab-upload").onclick = () => activateTab(ctx, q, "upload");
   q("#back-to-live-btn").onclick = () => {
     activateTab(ctx, q, "live");
@@ -2147,31 +2139,25 @@ function setupOnce(parentElement, ctx, q) {
   };
   q("#gallery-back-to-live-btn").onclick = () => {
     activateTab(ctx, q, "live");
-    q("#tab-live").focus();
+    q("#open-gallery-quick-btn").focus();
   };
   q("#open-gallery-quick-btn").onclick = () => {
     activateTab(ctx, q, "gallery");
-    q("#tab-gallery").focus();
+    q("#gallery-back-to-live-btn").focus();
     ctx.setTrigger("action_req", { id: `ref_${Date.now()}`, type: "refresh_faces" });
   };
 
   const tabItems = [
     { key: "live", el: q("#tab-live") },
-    { key: "gallery", el: q("#tab-gallery") },
     { key: "upload", el: q("#tab-upload") },
   ];
   tabItems.forEach(({ el }, idx) => {
     el.onkeydown = (e) => {
-      if (e.key === "ArrowRight") {
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
         e.preventDefault();
         const next = tabItems[(idx + 1) % tabItems.length];
         next.el.focus();
         activateTab(ctx, q, next.key);
-      } else if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        const prev = tabItems[(idx - 1 + tabItems.length) % tabItems.length];
-        prev.el.focus();
-        activateTab(ctx, q, prev.key);
       } else if (e.key === "Home") {
         e.preventDefault();
         tabItems[0].el.focus();
@@ -2462,13 +2448,13 @@ function applyServerData(ctx, data, q) {
     }
     if (ctx.isLive) {
       ctx.detections = frameRes.detections || [];
-      ctx.detFrameW = frameRes.width || 384;
-      ctx.detFrameH = frameRes.height || 216;
+      ctx.detFrameW = frameRes.width || 512;
+      ctx.detFrameH = frameRes.height || 288;
       updateCrowdDisplay(ctx, q, frameRes.count || 0, frameRes.peak_count || 0, frameRes.fps || 0);
       drawOverlayOnce(ctx, q);
       if (ctx.activeTab === "live") {
         if (ctx.frameTimer) clearTimeout(ctx.frameTimer);
-        ctx.frameTimer = setTimeout(() => sendNextFrame(ctx, q), 260);
+        ctx.frameTimer = setTimeout(() => sendNextFrame(ctx, q), 220);
       }
     }
   }

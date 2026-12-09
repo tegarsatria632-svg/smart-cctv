@@ -23,12 +23,16 @@ SFACE_URL = (
     "face_recognition_sface/face_recognition_sface_2021dec.onnx"
 )
 
-MIN_FACE_SIZE = 60
-MIN_FACE_SCORE = 0.72
-MIN_SHARPNESS = 22.0
-COSINE_SIMILARITY_THRESHOLD = 0.38
-TRACK_RETRY_INTERVAL_SEC = 1.5
-MAX_TRACK_ATTEMPTS = 8
+MIN_FACE_SIZE_HD = 56
+MIN_FACE_SIZE_COMPACT = 40
+MIN_FACE_SCORE = 0.62
+MIN_SHARPNESS = 12.0
+COSINE_SIMILARITY_THRESHOLD = 0.30
+BORDERLINE_COSINE_WITH_IOU = 0.23
+SPATIAL_DUPLICATE_IOU = 0.45
+SPATIAL_DUPLICATE_WINDOW_SEC = 4.5
+TRACK_RETRY_INTERVAL_SEC = 0.35
+MAX_TRACK_ATTEMPTS = 25
 MAX_FACE_PORTRAIT_DIM = 320
 FACE_JPEG_QUALITY = 78
 MAX_YUNET_ROI_WIDTH = 360
@@ -57,6 +61,7 @@ class FaceCaptureManager:
         self._resolved_tracks: set[int] = set()
         self._track_last_attempt: dict[int, float] = {}
         self._track_attempt_count: dict[int, int] = {}
+        self._recent_captures: list[tuple[float, tuple[float, float, float, float]]] = []
 
         self._queue: queue.Queue = queue.Queue(maxsize=1)
         self._stop_event = threading.Event()
@@ -167,6 +172,7 @@ class FaceCaptureManager:
             self._resolved_tracks.clear()
             self._track_last_attempt.clear()
             self._track_attempt_count.clear()
+            self._recent_captures.clear()
 
     def set_enabled(self, enabled: bool) -> bool:
         with self._lock:
@@ -234,6 +240,7 @@ class FaceCaptureManager:
             self._resolved_tracks.clear()
             self._track_last_attempt.clear()
             self._track_attempt_count.clear()
+            self._recent_captures.clear()
             self._write_metadata_unlocked()
 
         for file_path in self.faces_dir.iterdir():
@@ -293,9 +300,23 @@ class FaceCaptureManager:
                 except Exception:
                     pass
 
-    def _detect_best_face(self, roi_bgr: np.ndarray):
+    @staticmethod
+    def _box_iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+        ix1 = max(a[0], b[0])
+        iy1 = max(a[1], b[1])
+        ix2 = min(a[2], b[2])
+        iy2 = min(a[3], b[3])
+        inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+        if inter <= 0.0:
+            return 0.0
+        area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
+        area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+        union = area_a + area_b - inter
+        return inter / union if union > 1e-8 else 0.0
+
+    def _detect_best_face(self, roi_bgr: np.ndarray, min_face_size: int):
         rh, rw = roi_bgr.shape[:2]
-        if rw < MIN_FACE_SIZE or rh < MIN_FACE_SIZE:
+        if rw < min_face_size or rh < min_face_size:
             return None, None
 
         if self._yunet is not None:
@@ -319,7 +340,7 @@ class FaceCaptureManager:
                     scaled_row[:14] *= inv
                 fx, fy, fw, fh = [float(v) for v in scaled_row[:4]]
                 score = float(scaled_row[14])
-                if score >= MIN_FACE_SCORE and fw >= MIN_FACE_SIZE and fh >= MIN_FACE_SIZE:
+                if score >= MIN_FACE_SCORE and fw >= min_face_size and fh >= min_face_size:
                     return (fx, fy, fw, fh), scaled_row
             return None, None
 
@@ -327,9 +348,9 @@ class FaceCaptureManager:
             gray = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2GRAY)
             rects = self._haar.detectMultiScale(
                 gray,
-                scaleFactor=1.15,
-                minNeighbors=5,
-                minSize=(MIN_FACE_SIZE, MIN_FACE_SIZE),
+                scaleFactor=1.12,
+                minNeighbors=4,
+                minSize=(min_face_size, min_face_size),
             )
             if len(rects) > 0:
                 best_rect = max(rects, key=lambda r: int(r[2]) * int(r[3]))
@@ -337,7 +358,9 @@ class FaceCaptureManager:
                 return (fx, fy, fw, fh), None
         return None, None
 
-    def _extract_embedding(self, roi_bgr: np.ndarray, face_box: tuple[float, float, float, float], yunet_row) -> np.ndarray | None:
+    def _extract_embeddings(
+        self, roi_bgr: np.ndarray, face_box: tuple[float, float, float, float], yunet_row
+    ) -> tuple[np.ndarray, np.ndarray] | None:
         if self._sface is None:
             return None
 
@@ -355,12 +378,17 @@ class FaceCaptureManager:
                 return None
             aligned = cv2.resize(crop, (112, 112), interpolation=cv2.INTER_AREA)
 
-        feat = self._sface.feature(aligned)
-        vec = feat.flatten().astype(np.float32)
-        norm = float(np.linalg.norm(vec))
-        if norm <= 1e-8:
+        def encode_norm(img_112: np.ndarray) -> np.ndarray | None:
+            vec = self._sface.feature(img_112).flatten().astype(np.float32)
+            norm = float(np.linalg.norm(vec))
+            return (vec / norm) if norm > 1e-8 else None
+
+        emb_normal = encode_norm(aligned)
+        if emb_normal is None:
             return None
-        return vec / norm
+        # Also compute mirrored embedding so left/right head turns still match the same person.
+        emb_flipped = encode_norm(cv2.flip(aligned, 1))
+        return emb_normal, (emb_flipped if emb_flipped is not None else emb_normal)
 
     def _process_candidate(self, frame_bgr: np.ndarray, track_id: int, person_box: list[float]) -> None:
         with self._lock:
@@ -368,6 +396,8 @@ class FaceCaptureManager:
                 return
 
         img_h, img_w = frame_bgr.shape[:2]
+        min_face_size = MIN_FACE_SIZE_COMPACT if img_w <= 640 else MIN_FACE_SIZE_HD
+
         px1, py1, px2, py2 = [int(round(v)) for v in person_box]
         px1 = max(0, min(img_w - 1, px1))
         py1 = max(0, min(img_h - 1, py1))
@@ -376,21 +406,21 @@ class FaceCaptureManager:
 
         bw = px2 - px1
         bh = py2 - py1
-        if bw < MIN_FACE_SIZE or bh < MIN_FACE_SIZE:
+        if bw < min_face_size or bh < min_face_size:
             return
 
-        # Restrict face search to the upper 58% of the person box with small horizontal margin.
-        margin_x = int(bw * 0.1)
+        # Restrict face search to the upper 60% of the person box with small horizontal margin.
+        margin_x = int(bw * 0.12)
         roi_x1 = max(0, px1 - margin_x)
         roi_x2 = min(img_w, px2 + margin_x)
-        roi_y1 = max(0, py1 - int(bh * 0.05))
-        roi_y2 = min(img_h, py1 + int(bh * 0.58))
+        roi_y1 = max(0, py1 - int(bh * 0.06))
+        roi_y2 = min(img_h, py1 + int(bh * 0.60))
 
         roi_bgr = frame_bgr[roi_y1:roi_y2, roi_x1:roi_x2]
         if roi_bgr.size == 0:
             return
 
-        face_box, yunet_row = self._detect_best_face(roi_bgr)
+        face_box, yunet_row = self._detect_best_face(roi_bgr, min_face_size)
         if face_box is None:
             return
 
@@ -408,9 +438,10 @@ class FaceCaptureManager:
         if sharpness < MIN_SHARPNESS:
             return
 
-        embedding = self._extract_embedding(roi_bgr, face_box, yunet_row)
-        if embedding is None:
+        emb_pair = self._extract_embeddings(roi_bgr, face_box, yunet_row)
+        if emb_pair is None:
             return
+        embedding, embedding_flipped = emb_pair
 
         # Expand crop with balanced padding so saved portraits frame the whole head cleanly.
         pad_x = int(gw * 0.35)
@@ -435,15 +466,42 @@ class FaceCaptureManager:
                 interpolation=cv2.INTER_AREA,
             )
 
+        norm_person_box = (
+            px1 / float(img_w),
+            py1 / float(img_h),
+            px2 / float(img_w),
+            py2 / float(img_h),
+        )
+        now_perf = time.perf_counter()
+
         with self._lock:
             if not self._enabled or track_id in self._resolved_tracks:
                 return
 
+            self._recent_captures = [
+                (ts, b)
+                for ts, b in self._recent_captures
+                if (now_perf - ts) <= SPATIAL_DUPLICATE_WINDOW_SEC
+            ]
+            overlaps_recent = any(
+                self._box_iou(norm_person_box, prev_box) >= SPATIAL_DUPLICATE_IOU
+                for _ts, prev_box in self._recent_captures
+            )
+
+            best_sim = -1.0
             for existing_vec in self._embeddings:
-                similarity = float(np.dot(embedding, existing_vec))
-                if similarity >= COSINE_SIMILARITY_THRESHOLD:
-                    self._resolved_tracks.add(track_id)
-                    return
+                sim = max(
+                    float(np.dot(embedding, existing_vec)),
+                    float(np.dot(embedding_flipped, existing_vec)),
+                )
+                if sim > best_sim:
+                    best_sim = sim
+
+            if best_sim >= COSINE_SIMILARITY_THRESHOLD or (
+                overlaps_recent and best_sim >= BORDERLINE_COSINE_WITH_IOU
+            ):
+                self._resolved_tracks.add(track_id)
+                return
 
             now_dt = datetime.now()
             face_id = f"face_{now_dt.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
@@ -469,4 +527,5 @@ class FaceCaptureManager:
             self._records.append(record)
             self._embeddings.append(embedding)
             self._resolved_tracks.add(track_id)
+            self._recent_captures.append((now_perf, norm_person_box))
             self._write_metadata_unlocked()
