@@ -129,6 +129,7 @@ def track_persons(
             source=frame_bgr,
             conf=conf,
             classes=person_ids,
+            imgsz=480,
             persist=True,
             tracker="bytetrack.yaml",
             verbose=False,
@@ -150,22 +151,34 @@ def track_persons(
 
 def serialize_captured_faces(manager: FaceCaptureManager) -> list[dict]:
     items = manager.list_faces()
+    b64_cache: dict[str, str] = st.session_state.setdefault("face_b64_cache", {})
+    active_ids = {item["id"] for item in items}
+    for stale_id in list(b64_cache.keys()):
+        if stale_id not in active_ids:
+            b64_cache.pop(stale_id, None)
+
     payload: list[dict] = []
     for item in items:
-        file_path = manager.get_face_file(item["id"])
-        if file_path is None:
-            continue
-        try:
-            encoded = base64.b64encode(file_path.read_bytes()).decode("ascii")
-        except OSError:
-            continue
+        fid = item["id"]
+        data_url = b64_cache.get(fid)
+        if data_url is None:
+            file_path = manager.get_face_file(fid)
+            if file_path is None:
+                continue
+            try:
+                encoded = base64.b64encode(file_path.read_bytes()).decode("ascii")
+            except OSError:
+                continue
+            data_url = f"data:image/jpeg;base64,{encoded}"
+            b64_cache[fid] = data_url
+
         payload.append(
             {
-                "id": item["id"],
+                "id": fid,
                 "filename": item["filename"],
                 "timestamp": item["timestamp"],
                 "track_id": item["track_id"],
-                "image_data_url": f"data:image/jpeg;base64,{encoded}",
+                "image_data_url": data_url,
             }
         )
     return payload
@@ -362,7 +375,21 @@ def handle_upload_req() -> None:
     avg_conf = round((sum(confs) / total_count) * 100, 1) if total_count > 0 else 0.0
     annotated = draw_upload_overlay(image_bgr, boxes, confs, total_count)
 
-    ok_enc, buf = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+    # Compress annotated upload neatly while preserving sharp boxes and text.
+    ah, aw = annotated.shape[:2]
+    if max(ah, aw) > 1280:
+        u_scale = 1280.0 / float(max(ah, aw))
+        annotated = cv2.resize(
+            annotated,
+            (max(1, int(round(aw * u_scale))), max(1, int(round(ah * u_scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+
+    ok_enc, buf = cv2.imencode(
+        ".jpg",
+        annotated,
+        [int(cv2.IMWRITE_JPEG_QUALITY), 82, int(cv2.IMWRITE_JPEG_OPTIMIZE), 1],
+    )
     if not ok_enc:
         st.session_state["last_upload_res"] = {
             "id": req_id,

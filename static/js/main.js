@@ -518,13 +518,13 @@
 
     while (state.browserLoopActive) {
       if (video.readyState >= 2 && video.videoWidth > 0) {
-        const targetW = Math.min(640, video.videoWidth);
+        const targetW = Math.min(480, video.videoWidth);
         const targetH = Math.max(1, Math.round((video.videoHeight / video.videoWidth) * targetW));
         capCanvas.width = targetW;
         capCanvas.height = targetH;
         capCtx.drawImage(video, 0, 0, targetW, targetH);
 
-        const blob = await new Promise((resolve) => capCanvas.toBlob(resolve, "image/jpeg", 0.78));
+        const blob = await new Promise((resolve) => capCanvas.toBlob(resolve, "image/jpeg", 0.68));
         if (!state.browserLoopActive) break;
 
         if (blob) {
@@ -556,7 +556,7 @@
           }
         }
       }
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await new Promise((resolve) => setTimeout(resolve, 140));
     }
   }
 

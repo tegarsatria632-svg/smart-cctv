@@ -27,7 +27,11 @@ MIN_FACE_SIZE = 60
 MIN_FACE_SCORE = 0.72
 MIN_SHARPNESS = 22.0
 COSINE_SIMILARITY_THRESHOLD = 0.38
-TRACK_RETRY_INTERVAL_SEC = 0.7
+TRACK_RETRY_INTERVAL_SEC = 1.5
+MAX_TRACK_ATTEMPTS = 8
+MAX_FACE_PORTRAIT_DIM = 320
+FACE_JPEG_QUALITY = 78
+MAX_YUNET_ROI_WIDTH = 360
 
 
 class FaceCaptureManager:
@@ -52,8 +56,9 @@ class FaceCaptureManager:
         self._embeddings: list[np.ndarray] = []
         self._resolved_tracks: set[int] = set()
         self._track_last_attempt: dict[int, float] = {}
+        self._track_attempt_count: dict[int, int] = {}
 
-        self._queue: queue.Queue = queue.Queue(maxsize=4)
+        self._queue: queue.Queue = queue.Queue(maxsize=1)
         self._stop_event = threading.Event()
         self._worker: threading.Thread | None = None
 
@@ -161,6 +166,7 @@ class FaceCaptureManager:
         with self._lock:
             self._resolved_tracks.clear()
             self._track_last_attempt.clear()
+            self._track_attempt_count.clear()
 
     def set_enabled(self, enabled: bool) -> bool:
         with self._lock:
@@ -227,6 +233,7 @@ class FaceCaptureManager:
             self._embeddings.clear()
             self._resolved_tracks.clear()
             self._track_last_attempt.clear()
+            self._track_attempt_count.clear()
             self._write_metadata_unlocked()
 
         for file_path in self.faces_dir.iterdir():
@@ -237,7 +244,7 @@ class FaceCaptureManager:
                     pass
 
     def enqueue_candidates(self, frame_bgr: np.ndarray, tracked_persons: list[tuple[int, list[float]]]) -> None:
-        if not tracked_persons:
+        if not tracked_persons or self._queue.full():
             return
 
         now = time.perf_counter()
@@ -248,18 +255,22 @@ class FaceCaptureManager:
             for track_id, box in tracked_persons:
                 if track_id in self._resolved_tracks:
                     continue
+                if self._track_attempt_count.get(track_id, 0) >= MAX_TRACK_ATTEMPTS:
+                    self._resolved_tracks.add(track_id)
+                    continue
                 last_try = self._track_last_attempt.get(track_id, 0.0)
                 if (now - last_try) < TRACK_RETRY_INTERVAL_SEC:
                     continue
                 self._track_last_attempt[track_id] = now
+                self._track_attempt_count[track_id] = self._track_attempt_count.get(track_id, 0) + 1
                 pending.append((track_id, box))
 
         if not pending:
             return
 
-        # Drop silently when the worker queue is busy so live video never stalls.
+        # Drop silently when the worker is busy so live video and UI never stall.
         try:
-            self._queue.put_nowait((frame_bgr.copy(), pending))
+            self._queue.put_nowait((frame_bgr.copy(), pending[:2]))
         except queue.Full:
             pass
 
@@ -288,14 +299,28 @@ class FaceCaptureManager:
             return None, None
 
         if self._yunet is not None:
-            self._yunet.setInputSize((rw, rh))
-            _, faces = self._yunet.detect(roi_bgr)
+            scale = 1.0
+            det_img = roi_bgr
+            if rw > MAX_YUNET_ROI_WIDTH:
+                scale = MAX_YUNET_ROI_WIDTH / float(rw)
+                det_img = cv2.resize(
+                    roi_bgr,
+                    (MAX_YUNET_ROI_WIDTH, max(1, int(round(rh * scale)))),
+                    interpolation=cv2.INTER_AREA,
+                )
+            dh, dw = det_img.shape[:2]
+            self._yunet.setInputSize((dw, dh))
+            _, faces = self._yunet.detect(det_img)
             if faces is not None and len(faces) > 0:
                 best = max(faces, key=lambda row: float(row[14]))
-                fx, fy, fw, fh = [float(v) for v in best[:4]]
-                score = float(best[14])
+                scaled_row = best.copy()
+                if scale != 1.0:
+                    inv = 1.0 / scale
+                    scaled_row[:14] *= inv
+                fx, fy, fw, fh = [float(v) for v in scaled_row[:4]]
+                score = float(scaled_row[14])
                 if score >= MIN_FACE_SCORE and fw >= MIN_FACE_SIZE and fh >= MIN_FACE_SIZE:
-                    return (fx, fy, fw, fh), best
+                    return (fx, fy, fw, fh), scaled_row
             return None, None
 
         if self._haar is not None:
@@ -399,6 +424,17 @@ class FaceCaptureManager:
         if portrait.size == 0:
             return
 
+        # Resize saved face portrait to a crisp 320px max side for lightweight storage.
+        ph, pw = portrait.shape[:2]
+        max_side = max(ph, pw)
+        if max_side > MAX_FACE_PORTRAIT_DIM:
+            p_scale = MAX_FACE_PORTRAIT_DIM / float(max_side)
+            portrait = cv2.resize(
+                portrait,
+                (max(1, int(round(pw * p_scale))), max(1, int(round(ph * p_scale)))),
+                interpolation=cv2.INTER_AREA,
+            )
+
         with self._lock:
             if not self._enabled or track_id in self._resolved_tracks:
                 return
@@ -413,7 +449,13 @@ class FaceCaptureManager:
             face_id = f"face_{now_dt.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
             filename = f"{face_id}.jpg"
             out_path = self.faces_dir / filename
-            if not cv2.imwrite(str(out_path), portrait, [int(cv2.IMWRITE_JPEG_QUALITY), 92]):
+            encode_params = [
+                int(cv2.IMWRITE_JPEG_QUALITY),
+                FACE_JPEG_QUALITY,
+                int(cv2.IMWRITE_JPEG_OPTIMIZE),
+                1,
+            ]
+            if not cv2.imwrite(str(out_path), portrait, encode_params):
                 return
 
             record = {

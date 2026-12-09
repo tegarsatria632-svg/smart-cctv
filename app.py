@@ -256,6 +256,7 @@ def run_person_tracking(frame, conf):
             source=frame,
             conf=conf,
             classes=person_class_ids,
+            imgsz=512,
             persist=True,
             tracker="bytetrack.yaml",
             verbose=False,
@@ -469,6 +470,11 @@ class CameraManager:
             self._last_error = None
 
     def _process_single_frame(self, frame, elapsed_sec):
+        fh, fw = frame.shape[:2]
+        if fw > 960:
+            scale = 960.0 / float(fw)
+            frame = cv2.resize(frame, (960, max(1, int(round(fh * scale)))), interpolation=cv2.INTER_AREA)
+
         with self._lock:
             conf = self._confidence
             cap_limit = self._capacity_limit
@@ -497,7 +503,11 @@ class CameraManager:
             source_label=label,
             track_ids=track_ids,
         )
-        encoded_ok, buffer = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
+        encoded_ok, buffer = cv2.imencode(
+            ".jpg",
+            annotated,
+            [int(cv2.IMWRITE_JPEG_QUALITY), 75, int(cv2.IMWRITE_JPEG_OPTIMIZE), 1],
+        )
         if not encoded_ok:
             return
 
@@ -547,8 +557,8 @@ class CameraManager:
                     self._last_error = f"Kesalahan inferensi frame: {exc}"
                 break
 
-            if source_kind == "file":
-                time.sleep(0.015)
+            # Brief yield keeps Flask API threads responsive under sustained CPU inference.
+            time.sleep(0.015 if source_kind == "file" else 0.01)
 
         self._cleanup_resources()
 
@@ -926,10 +936,23 @@ def api_detect_image():
         source_label="IMG-SCAN",
     )
 
+    ah, aw = annotated.shape[:2]
+    if max(ah, aw) > 1280:
+        u_scale = 1280.0 / float(max(ah, aw))
+        annotated = cv2.resize(
+            annotated,
+            (max(1, int(round(aw * u_scale))), max(1, int(round(ah * u_scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     out_filename = f"deteksi_{stamp}_{uuid.uuid4().hex[:8]}.jpg"
     out_path = UPLOAD_DIR / out_filename
-    if not cv2.imwrite(str(out_path), annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 92]):
+    if not cv2.imwrite(
+        str(out_path),
+        annotated,
+        [int(cv2.IMWRITE_JPEG_QUALITY), 82, int(cv2.IMWRITE_JPEG_OPTIMIZE), 1],
+    ):
         return jsonify({"ok": False, "error": "Gagal menyimpan gambar hasil deteksi."}), 500
 
     cleanup_old_uploads()

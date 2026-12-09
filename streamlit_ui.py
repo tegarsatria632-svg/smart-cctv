@@ -1635,6 +1635,7 @@ export default function (component) {
     ctx = {
       isLive: false,
       isConnecting: false,
+      activeTab: "live",
       modelLoaded: true,
       facing: "auto",
       capacityLimit: 10,
@@ -1648,16 +1649,17 @@ export default function (component) {
 
       stream: null,
       detections: [],
-      detFrameW: 480,
-      detFrameH: 270,
+      detFrameW: 384,
+      detFrameH: 216,
       inFlightFrameId: null,
+      inFlightSince: 0,
       frameCounter: 0,
       lastHandledFrameId: null,
       lastHandledUploadId: null,
       inFlightUploadId: null,
       frameTimer: null,
+      watchdogTimer: null,
       clockTimer: null,
-      rafId: null,
       captureCanvas: document.createElement("canvas"),
       setTrigger: setTriggerValue,
     };
@@ -1746,78 +1748,83 @@ function updateCrowdDisplay(ctx, q, currentCount, peakCount, fps) {
   }
 }
 
-function drawOverlayLoop(ctx, q) {
-  if (!ctx.isLive) return;
+function drawOverlayOnce(ctx, q) {
+  if (!ctx.isLive || ctx.activeTab !== "live") return;
   const video = q("#browser-video");
   const canvas = q("#browser-overlay-canvas");
-  if (video && canvas && video.videoWidth > 0 && video.videoHeight > 0) {
-    if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-    }
-    const c = canvas.getContext("2d");
-    c.clearRect(0, 0, canvas.width, canvas.height);
+  if (!video || !canvas || video.videoWidth <= 0 || video.videoHeight <= 0) return;
 
-    const sx = canvas.width / Math.max(1, ctx.detFrameW);
-    const sy = canvas.height / Math.max(1, ctx.detFrameH);
-    c.lineWidth = Math.max(2, Math.round(canvas.width / 420));
-    const fontSize = Math.max(13, Math.round(canvas.width / 68));
-    c.font = `600 ${fontSize}px Consolas, monospace`;
-
-    for (const det of ctx.detections) {
-      const x1 = det.x1 * sx;
-      const y1 = det.y1 * sy;
-      const w = (det.x2 - det.x1) * sx;
-      const h = (det.y2 - det.y1) * sy;
-
-      c.strokeStyle = "#10b981";
-      c.strokeRect(x1, y1, w, h);
-
-      const label =
-        det.track_id !== null && det.track_id !== undefined
-          ? `ID:${det.track_id} person ${Number(det.conf).toFixed(2)}`
-          : `person ${Number(det.conf).toFixed(2)}`;
-      const tw = c.measureText(label).width;
-      const bh = fontSize + 8;
-      const ly = Math.max(0, y1 - bh);
-      c.fillStyle = "rgba(19, 23, 31, 0.88)";
-      c.fillRect(x1, ly, tw + 12, bh);
-      c.strokeStyle = "#10b981";
-      c.strokeRect(x1, ly, tw + 12, bh);
-      c.fillStyle = "#f4f6fa";
-      c.fillText(label, x1 + 6, ly + fontSize + 1);
-    }
-
-    const hudText = `${facingLabel(ctx.facing)}  |  ${formatNow()}`;
-    const osdW = c.measureText(hudText).width + 20;
-    const osdH = fontSize + 12;
-    c.fillStyle = "rgba(11, 13, 17, 0.78)";
-    c.fillRect(14, 14, osdW, osdH);
-    c.fillStyle = "#f4f6fa";
-    c.fillText(hudText, 24, 14 + fontSize + 3);
+  if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
   }
-  ctx.rafId = requestAnimationFrame(() => drawOverlayLoop(ctx, q));
+  const c = canvas.getContext("2d");
+  c.clearRect(0, 0, canvas.width, canvas.height);
+
+  const sx = canvas.width / Math.max(1, ctx.detFrameW);
+  const sy = canvas.height / Math.max(1, ctx.detFrameH);
+  c.lineWidth = Math.max(2, Math.round(canvas.width / 420));
+  const fontSize = Math.max(13, Math.round(canvas.width / 68));
+  c.font = `600 ${fontSize}px Consolas, monospace`;
+
+  for (const det of ctx.detections) {
+    const x1 = det.x1 * sx;
+    const y1 = det.y1 * sy;
+    const w = (det.x2 - det.x1) * sx;
+    const h = (det.y2 - det.y1) * sy;
+
+    c.strokeStyle = "#10b981";
+    c.strokeRect(x1, y1, w, h);
+
+    const label =
+      det.track_id !== null && det.track_id !== undefined
+        ? `ID:${det.track_id} person ${Number(det.conf).toFixed(2)}`
+        : `person ${Number(det.conf).toFixed(2)}`;
+    const tw = c.measureText(label).width;
+    const bh = fontSize + 8;
+    const ly = Math.max(0, y1 - bh);
+    c.fillStyle = "rgba(19, 23, 31, 0.88)";
+    c.fillRect(x1, ly, tw + 12, bh);
+    c.strokeStyle = "#10b981";
+    c.strokeRect(x1, ly, tw + 12, bh);
+    c.fillStyle = "#f4f6fa";
+    c.fillText(label, x1 + 6, ly + fontSize + 1);
+  }
+
+  const hudText = `${facingLabel(ctx.facing)}  |  ${formatNow()}`;
+  const osdW = c.measureText(hudText).width + 20;
+  const osdH = fontSize + 12;
+  c.fillStyle = "rgba(11, 13, 17, 0.78)";
+  c.fillRect(14, 14, osdW, osdH);
+  c.fillStyle = "#f4f6fa";
+  c.fillText(hudText, 24, 14 + fontSize + 3);
 }
 
 function sendNextFrame(ctx, q) {
-  if (!ctx.isLive || ctx.inFlightFrameId !== null) return;
+  if (!ctx.isLive || ctx.activeTab !== "live" || ctx.isUploading) return;
+  if (ctx.inFlightFrameId !== null) {
+    if (Date.now() - ctx.inFlightSince < 6000) return;
+    ctx.inFlightFrameId = null;
+  }
+
   const video = q("#browser-video");
   if (!video || video.readyState < 2 || video.videoWidth <= 0) {
-    ctx.frameTimer = setTimeout(() => sendNextFrame(ctx, q), 150);
+    ctx.frameTimer = setTimeout(() => sendNextFrame(ctx, q), 260);
     return;
   }
 
-  const targetW = Math.min(480, video.videoWidth);
+  const targetW = Math.min(384, video.videoWidth);
   const targetH = Math.max(1, Math.round((video.videoHeight / video.videoWidth) * targetW));
   ctx.captureCanvas.width = targetW;
   ctx.captureCanvas.height = targetH;
   const c = ctx.captureCanvas.getContext("2d");
   c.drawImage(video, 0, 0, targetW, targetH);
 
-  const dataUrl = ctx.captureCanvas.toDataURL("image/jpeg", 0.72);
+  const dataUrl = ctx.captureCanvas.toDataURL("image/jpeg", 0.62);
   ctx.frameCounter += 1;
   const reqId = `f_${Date.now()}_${ctx.frameCounter}`;
   ctx.inFlightFrameId = reqId;
+  ctx.inFlightSince = Date.now();
   ctx.setTrigger("frame_req", {
     id: reqId,
     data_url: dataUrl,
@@ -1826,6 +1833,14 @@ function sendNextFrame(ctx, q) {
     width: targetW,
     height: targetH,
   });
+
+  if (ctx.watchdogTimer) clearTimeout(ctx.watchdogTimer);
+  ctx.watchdogTimer = setTimeout(() => {
+    if (ctx.inFlightFrameId === reqId && ctx.isLive) {
+      ctx.inFlightFrameId = null;
+      sendNextFrame(ctx, q);
+    }
+  }, 6000);
 }
 
 function stopStream(ctx, q, notifyPython = true) {
@@ -1836,9 +1851,9 @@ function stopStream(ctx, q, notifyPython = true) {
     clearTimeout(ctx.frameTimer);
     ctx.frameTimer = null;
   }
-  if (ctx.rafId) {
-    cancelAnimationFrame(ctx.rafId);
-    ctx.rafId = null;
+  if (ctx.watchdogTimer) {
+    clearTimeout(ctx.watchdogTimer);
+    ctx.watchdogTimer = null;
   }
   if (ctx.stream) {
     ctx.stream.getTracks().forEach((t) => t.stop());
@@ -1912,7 +1927,7 @@ async function startCamera(ctx, q) {
     setMonitorView(q, "live");
     q("#live-action-feedback").textContent = "";
 
-    drawOverlayLoop(ctx, q);
+    drawOverlayOnce(ctx, q);
     sendNextFrame(ctx, q);
   } catch (err) {
     stopStream(ctx, q, false);
@@ -1943,7 +1958,8 @@ function updateFacingLabels(ctx, q) {
   q("#monitor-source-badge").textContent = facingLabel(ctx.facing);
 }
 
-function activateTab(q, target) {
+function activateTab(ctx, q, target) {
+  ctx.activeTab = target;
   const entries = [
     { key: "live", tab: q("#tab-live"), panel: q("#panel-live") },
     { key: "gallery", tab: q("#tab-gallery"), panel: q("#panel-gallery") },
@@ -1956,6 +1972,15 @@ function activateTab(q, target) {
     panel.hidden = !active;
     panel.classList.toggle("hidden", !active);
   });
+
+  if (target === "live" && ctx.isLive) {
+    drawOverlayOnce(ctx, q);
+    if (ctx.frameTimer) clearTimeout(ctx.frameTimer);
+    ctx.frameTimer = setTimeout(() => sendNextFrame(ctx, q), 120);
+  } else if (ctx.frameTimer) {
+    clearTimeout(ctx.frameTimer);
+    ctx.frameTimer = null;
+  }
 }
 
 function safeReadStorage(key, fallback) {
@@ -2079,7 +2104,7 @@ function fileToResizedDataUrl(file) {
       const img = new Image();
       img.onerror = () => reject(new Error("Format gambar tidak valid."));
       img.onload = () => {
-        const maxSide = 1400;
+        const maxSide = 1280;
         let w = img.naturalWidth;
         let h = img.naturalHeight;
         if (Math.max(w, h) > maxSide) {
@@ -2091,7 +2116,7 @@ function fileToResizedDataUrl(file) {
         c.width = w;
         c.height = h;
         c.getContext("2d").drawImage(img, 0, 0, w, h);
-        resolve(c.toDataURL("image/jpeg", 0.9));
+        resolve(c.toDataURL("image/jpeg", 0.82));
       };
       img.src = reader.result;
     };
@@ -2103,26 +2128,29 @@ function setupOnce(parentElement, ctx, q) {
   const updateClock = () => {
     const el = q("#server-clock");
     if (el) el.textContent = formatNow();
+    if (ctx.isLive && ctx.activeTab === "live") {
+      drawOverlayOnce(ctx, q);
+    }
   };
   updateClock();
   ctx.clockTimer = setInterval(updateClock, 1000);
 
-  q("#tab-live").onclick = () => activateTab(q, "live");
+  q("#tab-live").onclick = () => activateTab(ctx, q, "live");
   q("#tab-gallery").onclick = () => {
-    activateTab(q, "gallery");
+    activateTab(ctx, q, "gallery");
     ctx.setTrigger("action_req", { id: `ref_${Date.now()}`, type: "refresh_faces" });
   };
-  q("#tab-upload").onclick = () => activateTab(q, "upload");
+  q("#tab-upload").onclick = () => activateTab(ctx, q, "upload");
   q("#back-to-live-btn").onclick = () => {
-    activateTab(q, "live");
+    activateTab(ctx, q, "live");
     q("#tab-live").focus();
   };
   q("#gallery-back-to-live-btn").onclick = () => {
-    activateTab(q, "live");
+    activateTab(ctx, q, "live");
     q("#tab-live").focus();
   };
   q("#open-gallery-quick-btn").onclick = () => {
-    activateTab(q, "gallery");
+    activateTab(ctx, q, "gallery");
     q("#tab-gallery").focus();
     ctx.setTrigger("action_req", { id: `ref_${Date.now()}`, type: "refresh_faces" });
   };
@@ -2138,20 +2166,20 @@ function setupOnce(parentElement, ctx, q) {
         e.preventDefault();
         const next = tabItems[(idx + 1) % tabItems.length];
         next.el.focus();
-        activateTab(q, next.key);
+        activateTab(ctx, q, next.key);
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
         const prev = tabItems[(idx - 1 + tabItems.length) % tabItems.length];
         prev.el.focus();
-        activateTab(q, prev.key);
+        activateTab(ctx, q, prev.key);
       } else if (e.key === "Home") {
         e.preventDefault();
         tabItems[0].el.focus();
-        activateTab(q, tabItems[0].key);
+        activateTab(ctx, q, tabItems[0].key);
       } else if (e.key === "End") {
         e.preventDefault();
         tabItems[tabItems.length - 1].el.focus();
-        activateTab(q, tabItems[tabItems.length - 1].key);
+        activateTab(ctx, q, tabItems[tabItems.length - 1].key);
       }
     };
   });
@@ -2386,7 +2414,7 @@ function setupOnce(parentElement, ctx, q) {
     syncAutoCaptureUI(ctx, q, savedCap, false);
     ctx.setTrigger("action_req", { id: `init_tog_${Date.now()}`, type: "toggle_capture", enabled: savedCap });
   }
-  activateTab(q, "live");
+  activateTab(ctx, q, "live");
 }
 
 function applyServerData(ctx, data, q) {
@@ -2418,7 +2446,7 @@ function applyServerData(ctx, data, q) {
   if (typeof data.faces_version === "number" && data.faces_version !== ctx.lastFacesVersion) {
     ctx.lastFacesVersion = data.faces_version;
     const serverFaces = Array.isArray(data.captured_faces) ? data.captured_faces : [];
-    safeWriteStorage("smartcctv_captured_faces", serverFaces);
+    safeWriteStorage("smartcctv_captured_faces", serverFaces.slice(0, 30));
     renderGallery(ctx, q, serverFaces);
   }
 
@@ -2427,13 +2455,21 @@ function applyServerData(ctx, data, q) {
     ctx.lastHandledFrameId = frameRes.id;
     if (ctx.inFlightFrameId === frameRes.id) {
       ctx.inFlightFrameId = null;
+      if (ctx.watchdogTimer) {
+        clearTimeout(ctx.watchdogTimer);
+        ctx.watchdogTimer = null;
+      }
     }
     if (ctx.isLive) {
       ctx.detections = frameRes.detections || [];
-      ctx.detFrameW = frameRes.width || 480;
-      ctx.detFrameH = frameRes.height || 270;
+      ctx.detFrameW = frameRes.width || 384;
+      ctx.detFrameH = frameRes.height || 216;
       updateCrowdDisplay(ctx, q, frameRes.count || 0, frameRes.peak_count || 0, frameRes.fps || 0);
-      ctx.frameTimer = setTimeout(() => sendNextFrame(ctx, q), 70);
+      drawOverlayOnce(ctx, q);
+      if (ctx.activeTab === "live") {
+        if (ctx.frameTimer) clearTimeout(ctx.frameTimer);
+        ctx.frameTimer = setTimeout(() => sendNextFrame(ctx, q), 260);
+      }
     }
   }
 
