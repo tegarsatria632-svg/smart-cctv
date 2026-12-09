@@ -481,11 +481,14 @@ class CameraManager:
             label = self._source_label
             prev_fps = self._fps
 
-        boxes, confs, track_ids = run_person_tracking(frame, conf)
+        boxes, confs, raw_track_ids = run_person_tracking(frame, conf)
         count = len(boxes)
 
+        display_ids = face_capture_manager.resolve_person_ids(frame.shape[:2], boxes, raw_track_ids)
         tracked_candidates = [
-            (tid, box) for box, tid in zip(boxes, track_ids) if tid is not None
+            (tid, box)
+            for box, tid, pid in zip(boxes, raw_track_ids, display_ids)
+            if tid is not None and pid is None
         ]
         if tracked_candidates:
             face_capture_manager.enqueue_candidates(frame, tracked_candidates)
@@ -501,7 +504,7 @@ class CameraManager:
             fps=smooth_fps,
             capacity_limit=cap_limit,
             source_label=label,
-            track_ids=track_ids,
+            track_ids=display_ids,
         )
         encoded_ok, buffer = cv2.imencode(
             ".jpg",
@@ -758,12 +761,15 @@ def api_detect_frame():
         facing = "environment"
 
     try:
-        boxes, confs, track_ids = run_person_tracking(frame, conf)
+        boxes, confs, raw_track_ids = run_person_tracking(frame, conf)
     except Exception as exc:
         return jsonify({"ok": False, "error": f"Gagal mendeteksi frame: {exc}"}), 500
 
+    display_ids = face_capture_manager.resolve_person_ids(frame.shape[:2], boxes, raw_track_ids)
     tracked_candidates = [
-        (tid, box) for box, tid in zip(boxes, track_ids) if tid is not None
+        (tid, box)
+        for box, tid, pid in zip(boxes, raw_track_ids, display_ids)
+        if tid is not None and pid is None
     ]
     if tracked_candidates:
         face_capture_manager.enqueue_candidates(frame, tracked_candidates)
@@ -776,9 +782,9 @@ def api_detect_frame():
             "x2": round(box[2], 1),
             "y2": round(box[3], 1),
             "conf": round(score, 3),
-            "track_id": tid,
+            "track_id": pid,
         }
-        for box, score, tid in zip(boxes, confs, track_ids)
+        for box, score, pid in zip(boxes, confs, display_ids)
     ]
 
     camera_manager.record_browser_frame(

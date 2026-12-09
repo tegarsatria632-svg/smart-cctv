@@ -31,6 +31,8 @@ COSINE_SIMILARITY_THRESHOLD = 0.30
 BORDERLINE_COSINE_WITH_IOU = 0.23
 SPATIAL_DUPLICATE_IOU = 0.45
 SPATIAL_DUPLICATE_WINDOW_SEC = 4.5
+TRACK_HANDOFF_IOU = 0.55
+TRACK_HANDOFF_WINDOW_SEC = 2.0
 TRACK_RETRY_INTERVAL_SEC = 0.35
 MAX_TRACK_ATTEMPTS = 25
 MAX_FACE_PORTRAIT_DIM = 320
@@ -58,10 +60,15 @@ class FaceCaptureManager:
 
         self._records: list[dict] = []
         self._embeddings: list[np.ndarray] = []
+        self._next_person_id: int = 1
+
+        # Maps transient ByteTrack track_id -> persistent sequential person_id (1, 2, 3...).
+        self._track_to_person: dict[int, int] = {}
         self._resolved_tracks: set[int] = set()
         self._track_last_attempt: dict[int, float] = {}
         self._track_attempt_count: dict[int, int] = {}
-        self._recent_captures: list[tuple[float, tuple[float, float, float, float]]] = []
+        self._recent_captures: list[tuple[float, tuple[float, float, float, float], int]] = []
+        self._last_person_boxes: dict[int, tuple[float, tuple[float, float, float, float]]] = {}
 
         self._queue: queue.Queue = queue.Queue(maxsize=1)
         self._stop_event = threading.Event()
@@ -109,11 +116,15 @@ class FaceCaptureManager:
         try:
             raw = json.loads(self.metadata_path.read_text(encoding="utf-8"))
             items = raw.get("faces", []) if isinstance(raw, dict) else []
+            saved_next = raw.get("next_person_id") if isinstance(raw, dict) else None
         except (OSError, json.JSONDecodeError):
             items = []
+            saved_next = None
 
         valid_records: list[dict] = []
         valid_embeddings: list[np.ndarray] = []
+        used_ids: set[int] = set()
+        next_fallback = 1
 
         for item in items:
             if not isinstance(item, dict):
@@ -131,24 +142,47 @@ class FaceCaptureManager:
                 continue
             vec = vec / norm
 
+            raw_pid = item.get("person_id", item.get("track_id"))
+            try:
+                pid = int(raw_pid) if raw_pid is not None else 0
+            except (TypeError, ValueError):
+                pid = 0
+            if pid <= 0 or pid in used_ids:
+                while next_fallback in used_ids:
+                    next_fallback += 1
+                pid = next_fallback
+            used_ids.add(pid)
+
             valid_records.append(
                 {
                     "id": str(item.get("id") or Path(filename).stem),
+                    "person_id": pid,
                     "filename": filename,
                     "image_url": f"/static/captured_faces/{filename}",
                     "timestamp": str(item.get("timestamp") or ""),
-                    "track_id": item.get("track_id"),
+                    "track_id": pid,
                     "embedding": vec.tolist(),
                 }
             )
             valid_embeddings.append(vec)
 
+        max_used = max(used_ids) if used_ids else 0
+        try:
+            parsed_next = int(saved_next) if saved_next is not None else 1
+        except (TypeError, ValueError):
+            parsed_next = 1
+        computed_next = max(max_used + 1, parsed_next) if valid_records else 1
+
         with self._lock:
             self._records = valid_records
             self._embeddings = valid_embeddings
+            self._next_person_id = computed_next
 
     def _write_metadata_unlocked(self) -> None:
-        payload = {"faces": self._records}
+        payload = {
+            "next_person_id": self._next_person_id,
+            "faces": self._records,
+        }
         tmp_path = self.metadata_path.with_suffix(".tmp")
         tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         os.replace(tmp_path, self.metadata_path)
@@ -169,10 +203,12 @@ class FaceCaptureManager:
 
     def reset_session_tracks(self) -> None:
         with self._lock:
+            self._track_to_person.clear()
             self._resolved_tracks.clear()
             self._track_last_attempt.clear()
             self._track_attempt_count.clear()
             self._recent_captures.clear()
+            self._last_person_boxes.clear()
 
     def set_enabled(self, enabled: bool) -> bool:
         with self._lock:
@@ -188,6 +224,7 @@ class FaceCaptureManager:
             return {
                 "enabled": self._enabled,
                 "total_unique": len(self._records),
+                "next_person_id": self._next_person_id,
                 "model_ready": self._model_ready,
                 "model_error": self._model_error,
             }
@@ -197,11 +234,12 @@ class FaceCaptureManager:
             public = [
                 {
                     "id": r["id"],
+                    "person_id": r["person_id"],
                     "filename": r["filename"],
                     "image_url": r["image_url"],
                     "download_url": f"/api/captured_faces/{r['id']}/download",
                     "timestamp": r["timestamp"],
-                    "track_id": r["track_id"],
+                    "track_id": r["person_id"],
                 }
                 for r in reversed(self._records)
             ]
@@ -223,6 +261,13 @@ class FaceCaptureManager:
                 return False
             removed = self._records.pop(idx)
             self._embeddings.pop(idx)
+            removed_pid = removed["person_id"]
+            self._track_to_person = {
+                tid: pid for tid, pid in self._track_to_person.items() if pid != removed_pid
+            }
+            self._last_person_boxes.pop(removed_pid, None)
+            if not self._records:
+                self._next_person_id = 1
             target_file = self.faces_dir / removed["filename"]
             self._write_metadata_unlocked()
 
@@ -237,10 +282,13 @@ class FaceCaptureManager:
         with self._lock:
             self._records.clear()
             self._embeddings.clear()
+            self._next_person_id = 1
+            self._track_to_person.clear()
             self._resolved_tracks.clear()
             self._track_last_attempt.clear()
             self._track_attempt_count.clear()
             self._recent_captures.clear()
+            self._last_person_boxes.clear()
             self._write_metadata_unlocked()
 
         for file_path in self.faces_dir.iterdir():
@@ -250,6 +298,78 @@ class FaceCaptureManager:
                 except OSError:
                     pass
 
+    @staticmethod
+    def _box_iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+        ix1 = max(a[0], b[0])
+        iy1 = max(a[1], b[1])
+        ix2 = min(a[2], b[2])
+        iy2 = min(a[3], b[3])
+        inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+        if inter <= 0.0:
+            return 0.0
+        area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
+        area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+        union = area_a + area_b - inter
+        return inter / union if union > 1e-8 else 0.0
+
+    def resolve_person_ids(
+        self,
+        frame_shape: tuple[int, int],
+        boxes: list[list[float]],
+        raw_track_ids: list[int | None],
+    ) -> list[int | None]:
+        """Map transient ByteTrack track_ids to persistent sequential person_ids (1, 2, 3...)."""
+        img_h, img_w = frame_shape[:2]
+        if img_w <= 0 or img_h <= 0:
+            return [None] * len(boxes)
+
+        now = time.perf_counter()
+        resolved: list[int | None] = [None] * len(boxes)
+
+        with self._lock:
+            # First pass: collect person_ids already claimed by active tracks in this frame.
+            claimed_in_frame: set[int] = set()
+            for idx, tid in enumerate(raw_track_ids):
+                if tid is None:
+                    continue
+                pid = self._track_to_person.get(tid)
+                if pid is not None and pid not in claimed_in_frame:
+                    resolved[idx] = pid
+                    claimed_in_frame.add(pid)
+                    b = boxes[idx]
+                    self._last_person_boxes[pid] = (
+                        now,
+                        (b[0] / img_w, b[1] / img_h, b[2] / img_w, b[3] / img_h),
+                    )
+
+            # Second pass: hand off persistent person_id across brief ByteTrack ID flickers.
+            for idx, tid in enumerate(raw_track_ids):
+                if tid is None or resolved[idx] is not None:
+                    continue
+                b = boxes[idx]
+                norm_box = (b[0] / img_w, b[1] / img_h, b[2] / img_w, b[3] / img_h)
+                best_pid = None
+                best_iou = 0.0
+                for pid, (last_ts, prev_box) in list(self._last_person_boxes.items()):
+                    if (now - last_ts) > TRACK_HANDOFF_WINDOW_SEC:
+                        self._last_person_boxes.pop(pid, None)
+                        continue
+                    if pid in claimed_in_frame:
+                        continue
+                    iou = self._box_iou(norm_box, prev_box)
+                    if iou >= TRACK_HANDOFF_IOU and iou > best_iou:
+                        best_iou = iou
+                        best_pid = pid
+
+                if best_pid is not None:
+                    self._track_to_person[tid] = best_pid
+                    self._resolved_tracks.add(tid)
+                    resolved[idx] = best_pid
+                    claimed_in_frame.add(best_pid)
+                    self._last_person_boxes[best_pid] = (now, norm_box)
+
+        return resolved
+
     def enqueue_candidates(self, frame_bgr: np.ndarray, tracked_persons: list[tuple[int, list[float]]]) -> None:
         if not tracked_persons or self._queue.full():
             return
@@ -257,10 +377,13 @@ class FaceCaptureManager:
         now = time.perf_counter()
         pending: list[tuple[int, list[float]]] = []
         with self._lock:
-            if not self._enabled or not self._model_ready:
+            if not self._model_ready:
+                return
+            # Even when Auto-Capture is OFF, still run Re-ID if known embeddings exist.
+            if not self._enabled and not self._embeddings:
                 return
             for track_id, box in tracked_persons:
-                if track_id in self._resolved_tracks:
+                if track_id in self._resolved_tracks or track_id in self._track_to_person:
                     continue
                 if self._track_attempt_count.get(track_id, 0) >= MAX_TRACK_ATTEMPTS:
                     self._resolved_tracks.add(track_id)
@@ -299,20 +422,6 @@ class FaceCaptureManager:
                     self._process_candidate(frame_bgr, track_id, box)
                 except Exception:
                     pass
-
-    @staticmethod
-    def _box_iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
-        ix1 = max(a[0], b[0])
-        iy1 = max(a[1], b[1])
-        ix2 = min(a[2], b[2])
-        iy2 = min(a[3], b[3])
-        inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
-        if inter <= 0.0:
-            return 0.0
-        area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
-        area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
-        union = area_a + area_b - inter
-        return inter / union if union > 1e-8 else 0.0
 
     def _detect_best_face(self, roi_bgr: np.ndarray, min_face_size: int):
         rh, rw = roi_bgr.shape[:2]
@@ -386,13 +495,13 @@ class FaceCaptureManager:
         emb_normal = encode_norm(aligned)
         if emb_normal is None:
             return None
-        # Also compute mirrored embedding so left/right head turns still match the same person.
+        # Compute mirrored embedding too so left/right head turns still match the same person.
         emb_flipped = encode_norm(cv2.flip(aligned, 1))
         return emb_normal, (emb_flipped if emb_flipped is not None else emb_normal)
 
     def _process_candidate(self, frame_bgr: np.ndarray, track_id: int, person_box: list[float]) -> None:
         with self._lock:
-            if not self._enabled or track_id in self._resolved_tracks:
+            if track_id in self._resolved_tracks or track_id in self._track_to_person:
                 return
 
         img_h, img_w = frame_bgr.shape[:2]
@@ -443,7 +552,6 @@ class FaceCaptureManager:
             return
         embedding, embedding_flipped = emb_pair
 
-        # Expand crop with balanced padding so saved portraits frame the whole head cleanly.
         pad_x = int(gw * 0.35)
         pad_top = int(gh * 0.45)
         pad_bottom = int(gh * 0.30)
@@ -455,7 +563,6 @@ class FaceCaptureManager:
         if portrait.size == 0:
             return
 
-        # Resize saved face portrait to a crisp 320px max side for lightweight storage.
         ph, pw = portrait.shape[:2]
         max_side = max(ph, pw)
         if max_side > MAX_FACE_PORTRAIT_DIM:
@@ -475,36 +582,50 @@ class FaceCaptureManager:
         now_perf = time.perf_counter()
 
         with self._lock:
-            if not self._enabled or track_id in self._resolved_tracks:
+            if track_id in self._resolved_tracks or track_id in self._track_to_person:
                 return
 
             self._recent_captures = [
-                (ts, b)
-                for ts, b in self._recent_captures
+                (ts, b, pid)
+                for ts, b, pid in self._recent_captures
                 if (now_perf - ts) <= SPATIAL_DUPLICATE_WINDOW_SEC
             ]
-            overlaps_recent = any(
-                self._box_iou(norm_person_box, prev_box) >= SPATIAL_DUPLICATE_IOU
-                for _ts, prev_box in self._recent_captures
-            )
+            overlapping_pid = None
+            for _ts, prev_box, prev_pid in self._recent_captures:
+                if self._box_iou(norm_person_box, prev_box) >= SPATIAL_DUPLICATE_IOU:
+                    overlapping_pid = prev_pid
+                    break
 
             best_sim = -1.0
-            for existing_vec in self._embeddings:
+            matched_pid = None
+            for record, existing_vec in zip(self._records, self._embeddings):
                 sim = max(
                     float(np.dot(embedding, existing_vec)),
                     float(np.dot(embedding_flipped, existing_vec)),
                 )
                 if sim > best_sim:
                     best_sim = sim
+                    matched_pid = record["person_id"]
 
-            if best_sim >= COSINE_SIMILARITY_THRESHOLD or (
-                overlaps_recent and best_sim >= BORDERLINE_COSINE_WITH_IOU
+            # Reuse existing person_id when face matches or overlaps a recent capture.
+            if matched_pid is not None and (
+                best_sim >= COSINE_SIMILARITY_THRESHOLD
+                or (overlapping_pid is not None and best_sim >= BORDERLINE_COSINE_WITH_IOU)
             ):
+                reused_pid = matched_pid if best_sim >= COSINE_SIMILARITY_THRESHOLD else overlapping_pid
+                self._track_to_person[track_id] = reused_pid
                 self._resolved_tracks.add(track_id)
+                self._last_person_boxes[reused_pid] = (now_perf, norm_person_box)
                 return
 
+            if not self._enabled:
+                return
+
+            assigned_pid = self._next_person_id
+            self._next_person_id += 1
+
             now_dt = datetime.now()
-            face_id = f"face_{now_dt.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
+            face_id = f"person_{assigned_pid}_{now_dt.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
             filename = f"{face_id}.jpg"
             out_path = self.faces_dir / filename
             encode_params = [
@@ -514,18 +635,22 @@ class FaceCaptureManager:
                 1,
             ]
             if not cv2.imwrite(str(out_path), portrait, encode_params):
+                self._next_person_id -= 1
                 return
 
             record = {
                 "id": face_id,
+                "person_id": assigned_pid,
                 "filename": filename,
                 "image_url": f"/static/captured_faces/{filename}",
                 "timestamp": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
-                "track_id": int(track_id),
+                "track_id": assigned_pid,
                 "embedding": embedding.tolist(),
             }
             self._records.append(record)
             self._embeddings.append(embedding)
+            self._track_to_person[track_id] = assigned_pid
             self._resolved_tracks.add(track_id)
-            self._recent_captures.append((now_perf, norm_person_box))
+            self._recent_captures.append((now_perf, norm_person_box, assigned_pid))
+            self._last_person_boxes[assigned_pid] = (now_perf, norm_person_box)
             self._write_metadata_unlocked()

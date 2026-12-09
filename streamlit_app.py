@@ -296,11 +296,14 @@ def handle_frame_req() -> None:
         return
 
     conf = clamp_confidence(req.get("confidence"), DEFAULT_CONFIDENCE)
-    boxes, confs, track_ids = track_persons(frame_bgr, model, person_ids, model_lock, conf)
+    boxes, confs, raw_track_ids = track_persons(frame_bgr, model, person_ids, model_lock, conf)
     count = len(boxes)
 
+    display_ids = face_manager.resolve_person_ids(frame_bgr.shape[:2], boxes, raw_track_ids)
     tracked_candidates = [
-        (tid, box) for box, tid in zip(boxes, track_ids) if tid is not None
+        (tid, box)
+        for box, tid, pid in zip(boxes, raw_track_ids, display_ids)
+        if tid is not None and pid is None
     ]
     if tracked_candidates:
         face_manager.enqueue_candidates(frame_bgr, tracked_candidates)
@@ -325,9 +328,9 @@ def handle_frame_req() -> None:
             "x2": round(box[2], 1),
             "y2": round(box[3], 1),
             "conf": round(score, 3),
-            "track_id": tid,
+            "track_id": pid,
         }
-        for box, score, tid in zip(boxes, confs, track_ids)
+        for box, score, pid in zip(boxes, confs, display_ids)
     ]
 
     st.session_state["last_frame_res"] = {
