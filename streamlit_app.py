@@ -1,5 +1,6 @@
 import base64
 from datetime import datetime
+import importlib
 from pathlib import Path
 import threading
 import time
@@ -9,13 +10,18 @@ import numpy as np
 import streamlit as st
 from ultralytics import YOLO
 
-from face_capture import FaceCaptureManager
-from streamlit_ui import DASHBOARD_CSS, DASHBOARD_HTML, DASHBOARD_JS
+import face_capture
+import streamlit_ui
 
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_PATH = BASE_DIR / "best.pt"
 DEFAULT_CONFIDENCE = 0.75
 COMPONENT_KEY = "smart_cctv_ui"
+
+_ui_mtime = (BASE_DIR / "streamlit_ui.py").stat().st_mtime_ns
+if getattr(streamlit_ui, "_LOADED_MTIME", None) != _ui_mtime:
+    streamlit_ui = importlib.reload(streamlit_ui)
+    streamlit_ui._LOADED_MTIME = _ui_mtime
 
 st.set_page_config(
     page_title="SmartCCTV Counter",
@@ -26,9 +32,9 @@ st.set_page_config(
 
 _SMART_CCTV_UI = st.components.v2.component(
     "smart_cctv_counter_ui",
-    html=DASHBOARD_HTML,
-    css=DASHBOARD_CSS,
-    js=DASHBOARD_JS,
+    html=streamlit_ui.DASHBOARD_HTML,
+    css=streamlit_ui.DASHBOARD_CSS,
+    js=streamlit_ui.DASHBOARD_JS,
     isolate_styles=True,
 )
 
@@ -59,8 +65,9 @@ def load_model_bundle() -> tuple[YOLO | None, list[int], threading.Lock, str | N
 
 
 @st.cache_resource(max_entries=1)
-def load_face_manager() -> FaceCaptureManager:
-    return FaceCaptureManager(BASE_DIR)
+def load_face_manager(module_mtime: int):
+    reloaded_mod = importlib.reload(face_capture)
+    return reloaded_mod.FaceCaptureManager(BASE_DIR)
 
 
 def clamp_confidence(value, fallback: float = DEFAULT_CONFIDENCE) -> float:
@@ -149,7 +156,7 @@ def track_persons(
     return boxes_xyxy, confidences, track_ids
 
 
-def serialize_captured_faces(manager: FaceCaptureManager) -> list[dict]:
+def serialize_captured_faces(manager) -> list[dict]:
     items = manager.list_faces()
     b64_cache: dict[str, str] = st.session_state.setdefault("face_b64_cache", {})
     active_ids = {item["id"] for item in items}
@@ -262,7 +269,11 @@ def init_state() -> None:
 
 init_state()
 model, person_ids, model_lock, model_error = load_model_bundle()
-face_manager = load_face_manager()
+_fc_mtime = (BASE_DIR / "face_capture.py").stat().st_mtime_ns
+face_manager = load_face_manager(_fc_mtime)
+if not hasattr(face_manager, "resolve_person_ids"):
+    load_face_manager.clear()
+    face_manager = load_face_manager(_fc_mtime + 1)
 
 
 def handle_frame_req() -> None:
